@@ -8,7 +8,7 @@ I18n.add("pt", {
     "↑↓ 选 · 确认 · ←→ 调字幕时间 · 返回 关掉": "↑↓ escolher · OK selecionar · ←→ sincronia da legenda · Voltar fechar",
     "接着放下一集": "A seguir",
     "登录 Telegram": "Entrar no Telegram",
-    "手机打开 Telegram →<br><b>设置 → 设备 → 关联桌面设备</b><br>扫右边这个码": "No celular, abra o Telegram →<br><b>Configurações → Dispositivos → Conectar Dispositivo</b><br>e escaneie o código à direita",
+    "手机打开 Telegram →<br><b>设置 → 设备 → 添加设备</b><br>扫右边这个码": "No celular, abra o Telegram →<br><b>Configurações → Dispositivos → Conectar Dispositivo</b><br>e escaneie o código à direita",
     "这个账号开了两步验证，输入密码后按确认：": "Esta conta tem verificação em duas etapas. Digite a senha e aperte OK:",
     "登录": "Entrar em",
     "登录一次，查到你的账号编号，之后直接读公开的页面，不用再登录。<br>用遥控器输入，输完按屏幕键盘上的「完成」。密码不保存。按返回键取消。": "Entre uma vez para descobrir o número da sua conta; depois disso, as páginas públicas são lidas diretamente, sem precisar entrar de novo.<br>Digite com o controle remoto e aperte “Concluído” no teclado da tela. A senha não é salva. Aperte Voltar para cancelar.",

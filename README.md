@@ -172,7 +172,7 @@ a certificate, and that is all.
 2. Open it and pick your TV (or type its IP).
 3. Find **Telegram Videos** in its app list (the community catalog) and install it. The first time it asks you to sign
    in to a Samsung account so it can get a certificate for this TV.
-4. Open "TG Video" on the TV; on your phone open Telegram → **Settings → Devices → Link Desktop Device** and scan the code.
+4. Open "TG Video" on the TV; on your phone open Telegram → **Settings → Devices → Add Device** and scan the code.
 
 The catalog picks up the latest release from here once a day. For a version it has not picked up yet, or a specific
 one, download `telegram-tizen-<version>.wgt` from [Releases](https://github.com/titlog/telegram-tizen/releases/latest)
@@ -210,7 +210,7 @@ command-line tools (not the IDE).
    git clone https://github.com/titlog/telegram-tizen.git && cd telegram-tizen
    zsh tools/deploy.sh          # bundles mtcute, signs, installs and launches
    ```
-4. On the TV, open Telegram on your phone → **Settings → Devices → Link Desktop Device**, and scan the code.
+4. On the TV, open Telegram on your phone → **Settings → Devices → Add Device**, and scan the code.
 
 To update: `git pull`, then run `deploy.sh` again. Your session and watch history are kept.
 

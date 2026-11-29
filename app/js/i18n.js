@@ -49,8 +49,8 @@ var I18n = (function () {
         "↑↓ 选 · 确认 · ←→ 调字幕时间 · 返回 关掉": "↑↓ choose · OK select · ←→ subtitle timing · Back close",
         "接着放下一集": "Up next",
         "登录 Telegram": "Sign in to Telegram",
-        "手机打开 Telegram →<br><b>设置 → 设备 → 关联桌面设备</b><br>扫右边这个码":
-            "On your phone, open Telegram →<br><b>Settings → Devices → Link Desktop Device</b><br>and scan the code on the right",
+        "手机打开 Telegram →<br><b>设置 → 设备 → 添加设备</b><br>扫右边这个码":
+            "On your phone, open Telegram →<br><b>Settings → Devices → Add Device</b><br>and scan the code on the right",
         "这个账号开了两步验证，输入密码后按确认：": "This account has two-step verification. Enter the password and press OK:",
         "登录": "Sign in to",
         "登录一次，查到你的账号编号，之后直接读公开的页面，不用再登录。<br>用遥控器输入，输完按屏幕键盘上的「完成」。密码不保存。按返回键取消。":

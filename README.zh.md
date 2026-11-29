@@ -108,7 +108,7 @@
 1. 装 [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung/releases)，电脑版、安卓版都行。
 2. 打开它，选中你的电视（列表里没有就手动输入电视的 IP）。
 3. 在它的应用列表（社区目录）里找到 **Telegram Videos**，安装。第一次会让你登录三星账号，替这台电视签证书。
-4. 电视上打开「TG 视频」，手机打开 Telegram → 设置 → 设备 → 关联桌面设备，扫码。
+4. 电视上打开「TG 视频」，手机打开 Telegram → 设置 → 设备 → 添加设备，扫码。
 
 社区目录每天从这里同步一次最新的发布包。想装目录还没同步到的新版本，或者某个指定版本：到
 [Releases](https://github.com/titlog/telegram-tizen/releases/latest) 下载 `telegram-tizen-<版本>.wgt`，第 3 步改选自定义
