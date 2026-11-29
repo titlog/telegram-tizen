@@ -125,7 +125,8 @@ var Player = (function () {
             };
         }
         function hexHead(a) { var s = ""; for (var i = 0; i < a.length; i++) { s += (a[i] < 16 ? "0" : "") + a[i].toString(16) + (i % 4 === 3 ? " " : ""); } return s.trim(); }
-        /* known：出错的原因是知道的（电视的限制），屏幕上说清楚就好，不当出事上传。
+        /* phase：loading / buffering / playing / note / ended / error，还有 stall（播放中真卡了，不是跳转：msg 是第几次，或者 "long" = 卡了 8 秒还没走）。
+         * known：出错的原因是知道的（电视的限制），屏幕上说清楚就好，不当出事上传。
          * cause（出错时，跟界面语言无关）："codec" 视频编码这台电视放不了（不认、高过 1088 的 H.264、High 10）；
          * "decode" 出画面之前解码器出错（code=3 / 4）。app.js 碰到这两种会试 Telegram 转好的 H.264 */
         function state(phase, msg, known, cause) {
@@ -1020,7 +1021,7 @@ var Player = (function () {
         /* ---------- 监视：卡顿、出画面、空档、回收 ---------- */
 
         function monitor(sess) {
-            var lastT = -1, stuckAt = 0, stalls = 0, lastLine = performance.now(), lastBytes = sess.bytes, lastEvict = 0;
+            var lastT = -1, stuckAt = 0, stalls = 0, longSent = false, lastLine = performance.now(), lastBytes = sess.bytes, lastEvict = 0;
             sess.mon = setInterval(function () {
                 if (S !== sess || sess.dead) { clearInterval(sess.mon); return; }
                 var t = video.currentTime, now = performance.now();
@@ -1046,6 +1047,8 @@ var Player = (function () {
                     if (t === lastT) {
                         if (!stuckAt) { stuckAt = now; }
                         if (now - stuckAt > 1000 && !sess.endSent) { state("buffering"); }
+                        /* 卡了 8 秒还没走（不是跳转）：告诉 app 一声（网慢时提示换小一档，app.js 的 noteStall） */
+                        if (now - stuckAt > 8000 && !sess.seekAt && !sess.endSent && !longSent) { longSent = true; state("stall", "long"); }
                         /* 整部片都取完了、离结尾不到一秒却不动：MKV 最后一帧视频比音频早结束几十毫秒，endOfStream 之后桌面 Chrome 停在
                          * 视频最后一帧上、ended 一直不来（2026-10-26 桌面引擎测试，MKV 一部部都是「播完=false」，MP4 没事）。
                          * 不当放完，「下一集」就等不来。 */
@@ -1069,8 +1072,8 @@ var Player = (function () {
                         }
                     } else if (stuckAt) {
                         var d = now - stuckAt;
-                        if (d > 1000 && !sess.seekAt) { stalls++; R("卡了 " + (d / 1000).toFixed(1) + "s @" + t.toFixed(1) + "（第 " + stalls + " 次）"); }
-                        stuckAt = 0;
+                        if (d > 1000 && !sess.seekAt) { stalls++; R("卡了 " + (d / 1000).toFixed(1) + "s @" + t.toFixed(1) + "（第 " + stalls + " 次）"); state("stall", String(stalls)); }
+                        stuckAt = 0; longSent = false;
                         state("playing");
                     }
                 }
@@ -1145,6 +1148,13 @@ var Player = (function () {
             };
         };
         /* 每个 SourceBuffer 的缓冲区间（音视频分开看，video.buffered 是交集） */
+        /* 打开、缓冲时 app.js 写在转圈下面的：下了多少、最后一个字节多久前、播放头前面拼好了几秒（攒够了的不是网络的事） */
+        api.progress = function () {
+            if (!S || S.dead) { return null; }
+            var ahead = 0;
+            try { ahead = frontier() - refTime(); } catch (e) {}
+            return { bytes: S.bytes, idle: performance.now() - (S.lastByteAt || S.t0), ahead: ahead };
+        };
         /* 这台电视放成过高过 1088 的 H.264（app.js 挑备选清晰度时用：没放成过的只挑不高过 1088 的） */
         api.tallOk = tallOk;
         api.debug = function () {

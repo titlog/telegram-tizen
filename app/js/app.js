@@ -385,7 +385,9 @@
 
     /* ---------- 来源 ---------- */
 
-    var KIND = { self: "", group: T("群"), channel: T("频道"), user: T("私聊"), web: T("网页") };
+    /* 来源前面的小字只留「网页」（群里发的网页列表，不是 Telegram 会话）。群 / 频道 / 私聊以前也写：来源栏 380 像素宽，
+     * 这几个字把名字挤掉一截（「Group Forwarded by …」，西语、葡语更长），挑来源又用不着 —— 用户 11-29 指出 */
+    var KIND = { web: T("网页") };
 
     /* 来源栏最上面是「搜索」，最下面是「退出登录」、换界面语言。换语言那一项总带着英文的「Language」（看不懂当前语言的人也认得出），
      * 按下去是四种语言的菜单，每种用它自己写（openLang） */
@@ -1189,6 +1191,7 @@
         if (S.screen !== "player") { return; }
         if (phase === "loading") { spin(true, T("正在打开…")); }
         else if (phase === "buffering") { spin(true, T("缓冲中…")); }
+        else if (phase === "stall") { noteStall(msg); }
         else if (phase === "playing") { spin(false); }
         else if (phase === "note") { toast(msg, 5000); }
         else if (phase === "ended") { onEnded(); }
@@ -1241,7 +1244,47 @@
         play(it, { reopen: true, startAt: t, alt: a });
     }
 
-    function spin(on, text) { $("spin").classList.toggle("on", !!on); $("spin-text").textContent = text || ""; }
+    /* 转圈：打开、缓冲超过 3 秒，下面写上已经下了多少、多快；字节停了 8 秒以上、前面又没攒够，就说网络没数据（播放器在一级级重开、重连）。
+     * 以前只有一个转圈，最长 90 秒才说放不了：11 月 5 台电视「90 秒没出画面」，网慢的（一台常常 0.x MB/s）看不出是在下还是卡死了。
+     * 前面攒够了还不走的（解码器的事）不说网络，只写下了多少 */
+    var spinS = { base: "", at: 0, timer: 0, lastBytes: -1, lastT: 0, rate: -1 };
+    function spin(on, text) {
+        var was = $("spin").classList.contains("on");
+        $("spin").classList.toggle("on", !!on);
+        if (on && was && spinS.base === (text || "")) { return; }        // 同一句又报了一次（缓冲中）：别把计时、速度清掉
+        $("spin-text").textContent = text || "";
+        clearInterval(spinS.timer);
+        spinS.base = text || ""; spinS.at = on ? performance.now() : 0; spinS.lastBytes = -1; spinS.rate = -1;
+        if (on) { spinS.timer = setInterval(spinNote, 1000); }
+    }
+    function mbStr(b) { return b < 10485760 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1048576) + " MB"; }
+    function spinNote() {
+        if (!spinS.at || !$("spin").classList.contains("on")) { clearInterval(spinS.timer); return; }
+        var p = S.screen === "player" && player === mse ? mse.progress() : null;
+        if (!p) { return; }
+        var now = performance.now();
+        if (spinS.lastBytes >= 0 && now > spinS.lastT) {
+            var r = (p.bytes - spinS.lastBytes) / 1048576 / ((now - spinS.lastT) / 1000);
+            spinS.rate = spinS.rate < 0 ? r : spinS.rate * 0.6 + r * 0.4;
+        }
+        spinS.lastBytes = p.bytes; spinS.lastT = now;
+        if (now - spinS.at < 3000) { return; }
+        var note = p.idle > 8000 && p.ahead < 10 ? T("网络没有数据（{0} 秒），正在重试…", Math.round(p.idle / 1000))
+                 : mbStr(p.bytes) + (spinS.rate >= 0 ? " · " + spinS.rate.toFixed(1) + " MB/s" : "");
+        $("spin-text").innerHTML = esc(spinS.base) + "<div class='sub'>" + esc(note) + "</div>";
+    }
+
+    /* 网慢的提示：这次播放出画面之后真卡了第二次（不算跳转），或者一次卡了 8 秒还没走，而 Telegram 又转好了小得多的一档 H.264 ——
+     * 提示一次可以换（长按确认的「清晰度」）。清晰度菜单藏在长按确认里，网慢的人不知道有 */
+    function noteStall(n) {
+        if (!S.playing || !S.shown || S.slowHinted || !(n === "long" || +n >= 2)) { return; }
+        var it = S.playing, cur = S.alt ? S.alt.size : it.size;
+        var a = h264Alts(it).filter(function (x) { return x.size < cur * 0.7; })[0];
+        if (!a) { return; }
+        S.slowHinted = true;
+        R("卡了（" + n + "），提示可以换小一档：" + altName(a));
+        toast(T("网速慢：长按确认可以换成 Telegram 转好的 {0}", a.w + "x" + a.h), 8000);
+    }
 
     /* opts.reopen：同一部片在当前位置重开（换音轨），字幕、菜单的状态留着 */
     async function play(it, opts) {
@@ -1281,6 +1324,7 @@
         player = mse;
         var web = it.kind === "web", alt = !web && S.alt, gen = ++S.playGen;
         S.shown = false;
+        S.slowHinted = false;
         var mkey = web ? it.fileKey + "|" + src.size : it.fileKey + (alt ? "|alt:" + alt.id : "");
         var moov = await Store.getMoov(mkey);
         if (S.playing !== it || S.playGen !== gen) { return; }

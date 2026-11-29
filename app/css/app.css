@@ -76,6 +76,7 @@ video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; back
 #spin .ring { width: 72px; height: 72px; margin: 0 auto; border: 8px solid rgba(255, 255, 255, 0.2); border-top-color: #2aabee;
               border-radius: 50%; animation: rot 0.9s linear infinite; }
 #spin-text { margin-top: 24px; font-size: 28px; color: #c5cad0; text-shadow: 0 0 6px #000; }
+#spin-text .sub { margin-top: 10px; font-size: 24px; color: #8b939b; }
 @keyframes rot { to { transform: rotate(360deg); } }
 /* ---------- 字幕（subs.js） ---------- */
 /* 文字字幕：底部居中，白字黑边（text-shadow 一圈，不用滤镜）；进度条浮层出来时整体抬到它上面（#player.ovon） */

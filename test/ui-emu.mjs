@@ -42,6 +42,9 @@ addExtra('ui/ep1.mp4', { title: '测试剧 第1集', fileName: 'ep1.mp4', durati
 const altOf = (path, w, h) => fs.existsSync(`${ROOT}test/media/${path}`) ? [{ id: 'alt:' + path, w, h, codec: 'h264', size: fs.statSync(`${ROOT}test/media/${path}`).size, path }] : [];
 addExtra('ui/mp4v.mp4', { title: '备选清晰度 原画放不了', fileName: 'mp4v.mp4', duration: 20, width: 640, height: 360, alts: altOf('a_h264_fast.mp4', 640, 360) });
 addExtra('ui/ep1.mp4', { title: '备选清晰度 手动换', fileName: 'ep1b.mp4', duration: 12, width: 640, height: 360, alts: altOf('ui/ep2.mp4', 320, 180) });
+/* 网慢（ONLY=slow）：一部按 150KB/s 给（片子本身约 330KB/s，会一直卡），带一档小得多的备选；一部一个字节都不给 */
+addExtra('a_h264_fast.mp4', { title: '网慢 测试', fileName: 'slow.mp4', duration: 60, width: 1280, height: 720, rate: 150000, alts: altOf('ui/ep2.mp4', 640, 360) });
+addExtra('a_h264_fast.mp4', { title: '没数据 测试', fileName: 'nodata.mp4', duration: 60, width: 1280, height: 720, rate: -1 });
 /* 放不了的：字幕文件冒充的 MP4（ONLY=report） */
 addExtra('ui/ext_gbk.srt', { title: '坏文件 Broken', fileName: 'broken.mp4', duration: 60 });
 for (const f of fs.existsSync(`${ROOT}test/media/mkv`) ? fs.readdirSync(`${ROOT}test/media/mkv`).filter(f => /\.(mkv|webm)$/.test(f)).sort() : []) {
@@ -76,15 +79,19 @@ var TG = (function () {
   var MUSIC = ${JSON.stringify(musicItems)};
   MUSIC.forEach(function (it) { it.date = new Date(it.date); });
   LINKS.forEach(function (it) { it.date = new Date(it.date); });
-  function httpSource(url, size) {
+  /* rate：每秒给多少字节（ONLY=slow 造网慢）；rate = -1：一个字节都不给（「网络没有数据」） */
+  function httpSource(url, size, rate) {
     var CH = Player.CH;
     return { size: size, stream: function (offset, signal, throttle) {
       var start = Math.floor(offset / CH) * CH;
       async function* gen() {
+        if (rate < 0) { await new Promise(function () {}); }
         for (var pos = start; pos < size;) {
           await throttle();
           var r = await fetch(url, { headers: { Range: "bytes=" + pos + "-" + (Math.min(size, pos + CH) - 1) }, signal: signal });
-          var b = new Uint8Array(await r.arrayBuffer()); yield b; pos += b.length;
+          var b = new Uint8Array(await r.arrayBuffer());
+          if (rate > 0) { await new Promise(function (ok) { setTimeout(ok, b.length / rate * 1000); }); }
+          yield b; pos += b.length;
         }
       }
       return { start: start, iter: gen() };
@@ -136,7 +143,7 @@ var TG = (function () {
         return { url: URL.createObjectURL(new Blob([ab], { type: "image/jpeg" })), bytes: ab }; }
       var b = await (await fetch("/test/media/thumbs/" + it.file + ".jpg")).arrayBuffer();
       return { url: URL.createObjectURL(new Blob([b], { type: "image/jpeg" })), bytes: b }; },
-    source: function (it, alt) { return alt ? httpSource("/test/media/" + alt.path, alt.size) : httpSource("/test/media/" + (it.path || it.file + ".mp4"), it.size); },
+    source: function (it, alt) { return alt ? httpSource("/test/media/" + alt.path, alt.size) : httpSource("/test/media/" + (it.path || it.file + ".mp4"), it.size, it.rate); },
     search: async function (q) { await new Promise(function (r) { setTimeout(r, 200); });
       if (q === "__fail__") { throw new Error("FLOOD_WAIT_30"); }
       var list = EXTRA.filter(function (it) { return it.title.indexOf(q) >= 0; }); return { items: list, next: undefined, total: list.length }; },
@@ -670,6 +677,32 @@ if (process.env.ONLY === 'lang') {
   await page.reload(); await sleep(2500);
   await key(37, 4); await key(40, 30); await key(13); await sleep(400); await key(38, 3); await key(13); await sleep(2500);
   ok(await page.evaluate(() => I18n.lang + '/' + localStorage.getItem('tg.lang.v1')) === 'zh/zh', '在葡语界面的语言菜单里选「中文」→ ' + await page.evaluate(() => I18n.lang));
+}
+/* ---------- 网慢（ONLY=slow 才跑）：转圈超过 3 秒写着下了多少、多快；卡第二次提示换小一档（一次）；一个字节都不来的说网络没数据 ---------- */
+if (process.env.ONLY === 'slow') {
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const spinText = () => page.evaluate(() => document.getElementById('spin').classList.contains('on') ? document.getElementById('spin-text').innerText.replace(/\s+/g, ' ') : '');
+  await search('网慢'); await key(13);
+  let seen = '';
+  for (let i = 0; i < 12 && !/MB\/s/.test(seen); i++) { await sleep(500); seen = await spinText(); }
+  ok(/\d MB · \d+\.\d MB\/s/.test(seen), '转圈下面写着下了多少、多快：「' + seen + '」');
+  await shot('60-slow-spin');
+  let hint = '';
+  for (let i = 0; i < 120 && !/Telegram/.test(hint); i++) { await sleep(500); hint = await txt('#toast') || ''; }
+  const r1 = await ring();
+  ok(/Telegram.*640x360/.test(hint) && /卡了（\S+），提示可以换小一档：640x360 h264/.test(r1), '卡了之后提示换小一档：「' + hint + '」');
+  await shot('61-slow-hint');
+  const hints = (r1.match(/提示可以换小一档/g) || []).length;
+  await sleep(15000);
+  ok(((await ring()).match(/提示可以换小一档/g) || []).length === hints, '同一次播放只提示一次');
+  await key(10009); await sleep(800);
+  await search('没数据'); await key(13);
+  let nd = '';
+  for (let i = 0; i < 30 && !/(网络没有数据|No data)/.test(nd); i++) { await sleep(500); nd = await spinText(); }
+  ok(/(网络没有数据|No data)/.test(nd), '一个字节都不来：「' + nd + '」');
+  await shot('62-nodata');
+  await key(10009); await sleep(800);
 }
 /* ---------- 备选清晰度（ONLY=alt 才跑）：原画放不了自动改放、记下来；菜单里手动换、记下来；记下的下次直接放 ---------- */
 if (process.env.ONLY === 'alt') {

@@ -114,6 +114,12 @@ var TG = (function () {
   return {
     init: async function () {}, mode: function () { return "stub"; }, me: async function () { return { id: 1 }; },
     login: async function () {}, logout: async function () {},
+    /* 后来 app.js 用到的（和 ui-emu.mjs 里的假层、真的 tg.js 同一套判断）：少了的话启动那一步就抛错，片子一部都放不起来（11-29 补上） */
+    leaving: function () { return false; }, onSignedOut: function () {}, recover: function () { return Promise.resolve(); },
+    noAccess: function (e) { return /CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL|CHAT_FORBIDDEN|CHAT_ID_INVALID/.test(String(e && e.message)); },
+    signedOut: function (e) { return /AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED/.test(String(e && e.message)); },
+    gone: function (e) { return /Worker connection (expired|closed)/.test(String(e && e.message)); },
+    floodWait: function (e) { var m = /FLOOD_WAIT_(\d+)/.exec(String(e && e.message)); return m ? +m[1] : 0; },
     videoCount: async function (src) { return src === "c" ? 0 : 9; },
     sources: async function () { var en = ${EN}; return [{ id: "a", title: ${JSON.stringify(GROUP)}, kind: "group" }, { id: "b", title: en ? "Open movies" : "开源动画", kind: "channel" },
       { id: "d", title: en ? "Classic films" : "老电影", kind: "channel" }, { id: "m", title: ${JSON.stringify(PIANO)}, kind: "channel" },

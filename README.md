@@ -62,8 +62,9 @@ the original picture quality, and your phone is free as soon as the message is s
 - **MPEG-TS** — `.ts` recordings, Blu-ray `.m2ts`, and TS files that were renamed `.mp4`: H.264 and HEVC video;
   AAC, MP3, AC-3 and E-AC-3 audio. A TS file has no index, so a jump lands within a few seconds of the spot you chose.
 - **Telegram's own lower resolutions.** Telegram keeps extra H.264 versions of many videos. Hold OK for the Quality
-  section of the menu (handy on a slow connection), and when the TV can't decode the original, the app switches to one
-  of them by itself and remembers that for the video.
+  section of the menu; when playback keeps stalling the app suggests a smaller one, and when the TV can't decode the
+  original it switches to one by itself and remembers that for the video. While a video opens or buffers, the screen
+  shows how much has downloaded and how fast, or says when no data is arriving.
 - **Audio tracks and subtitles.** Hold OK while a video plays to open a menu: switch audio tracks (dubs, original,
   commentary), turn subtitles on, or shift their timing in 0.5 s steps. Subtitles can come from inside the file
   (mov_text in MP4; SRT, ASS and PGS image subtitles in MKV) or from an `.srt` / `.ass` / `.vtt` file posted in
