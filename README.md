@@ -110,7 +110,7 @@ part inside the brackets as the title.
 | Grid | Left on the first column | open the source list (Search and History are at the top; Account and the language switch are at the bottom) |
 | Grid | Back, twice | quit |
 | Player | OK, or Play/Pause | pause / resume |
-| Player | **hold OK** (about 1 s) | menu: audio track, subtitles, subtitle timing, next episode |
+| Player | **hold OK** (about 1 s) | menu: audio track, subtitles, subtitle timing, quality, next episode |
 | Player | Left / Right | −/+ 15 s; keep holding and the steps grow to 30 s, 1 min, 2 min, 5 min |
 | Player | Up / Down, or Fast-forward / Rewind | +/− 1 min; holding grows to 2, 5, 10, 15 min |
 | Player | Back | back to the grid (your position is saved) |
