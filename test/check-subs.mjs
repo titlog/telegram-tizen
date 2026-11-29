@@ -14,6 +14,7 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { execFileSync, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { chromePath } from './chrome.mjs';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const DIR = ROOT + 'test/media/subs/';
@@ -358,7 +359,7 @@ ff(['-copyts', '-f', 'lavfi', '-i', 'color=black:s=1920x1080:r=10:d=16', '-i', '
 const require = createRequire(os.homedir() + '/code/tizen/douyin-tizen/spike/desktop-harness/package.json');
 const { chromium } = require('playwright-core');
 const browser = await chromium.launch({
-  executablePath: os.homedir() + '/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  executablePath: chromePath(),
 });
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 page.on('pageerror', e => fail('pageerror ' + e.message));

@@ -6,6 +6,7 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { chromePath } from './chrome.mjs';
 const require = createRequire(os.homedir() + '/code/tizen/douyin-tizen/spike/desktop-harness/package.json');
 const { chromium } = require('playwright-core');
 
@@ -13,7 +14,7 @@ const conf = fs.readFileSync(os.homedir() + '/.telegram-tizen.conf', 'utf8');
 const id = /TG_API_ID=["']?(\d+)/.exec(conf)[1], hash = /TG_API_HASH=["']?([0-9a-f]+)/.exec(conf)[1];
 
 const browser = await chromium.launch({
-  executablePath: os.homedir() + '/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  executablePath: chromePath(),
 });
 const page = await browser.newPage();
 page.on('console', m => { const t = m.text(); if (/^tg:/.test(t)) console.log('  ' + t); });

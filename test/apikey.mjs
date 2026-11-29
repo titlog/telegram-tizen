@@ -11,6 +11,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { chromePath } from './chrome.mjs';
 const require = createRequire(os.homedir() + '/code/tizen/douyin-tizen/spike/desktop-harness/package.json');
 const { chromium } = require('playwright-core');
 
@@ -56,7 +57,7 @@ let failed = 0;
 const ok = (c, w) => { if (c) console.log('  ✓ ' + w); else { failed++; console.log('  ✗ ' + w); } };
 const sleep = (t) => new Promise((r) => setTimeout(r, t));
 const browser = await chromium.launch({
-  executablePath: os.homedir() + '/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  executablePath: chromePath(),
   args: process.env.UILANG === 'en' ? ['--lang=en-US'] : ['--lang=zh-CN'],
 });
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 }, locale: process.env.UILANG === 'en' ? 'en-US' : 'zh-CN' });

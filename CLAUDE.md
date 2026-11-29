@@ -50,6 +50,7 @@ test/peer-clash.mjs  会话库里存着的人和新来的撞了（唯一索引�
 test/recover-dc.mjs  下载停了的第 2 步：文件在主 DC 上不调 recreateDc（拆主连接重建不成整个客户端就坏了），别的 DC 照调
 test/apikey.mjs   API ID 从哪来、填写页：没带 / 带的被拒 / 打乱过的 / 能用，键盘真敲进输入框（假 Telegram 层，截图 logs/api-*.png）
 test/run.mjs      播放引擎桌面测试（Playwright + test/serve.mjs 限速模拟电视）
+test/chrome.mjs   桌面测试用哪个 Chrome：CHROME= → 缓存里装全了的 Chrome for Testing → 系统的 Chrome（没装完的那份会 SIGABRT）
 test/web.mjs      网页链接那条路：真网站解析 → 放 → 跳转（NOXHR=1 走隐藏框）
 test/weblist.mjs  网页列表：真网站取第一页再翻两页；要登录的列表应报 needLogin
 test/ui-emu.mjs   桌面看界面：换掉 tg.js 用假数据，按键、截图到 logs/ui-*.png

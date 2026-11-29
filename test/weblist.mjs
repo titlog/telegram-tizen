@@ -4,6 +4,7 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { chromePath } from './chrome.mjs';
 const require = createRequire(os.homedir() + '/code/tizen/douyin-tizen/spike/desktop-harness/package.json');
 const { chromium } = require('playwright-core');
 
@@ -16,7 +17,7 @@ const local = fs.existsSync(ROOT + 'app/js/sites.local.js') ? `<script src="file
 if (!local) { console.log('没有 app/js/sites.local.js：一条站点规则都没有，列表链接都不认识（格式见 app/js/web.js 开头）'); }
 fs.writeFileSync(dir + '/t.html', `<!doctype html><meta charset=utf-8><body><script src="file://${ROOT}app/js/web.js"></script>${local}`);
 const ctx = await chromium.launchPersistentContext(dir + '/profile', {
-  executablePath: os.homedir() + '/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  executablePath: chromePath(),
   args: ['--disable-web-security', '--allow-file-access-from-files'],
   userAgent: 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) 120.0.0.0/9.0 TV Safari/537.36',
 });

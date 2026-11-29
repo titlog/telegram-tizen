@@ -8,6 +8,7 @@
 import os from 'node:os';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import { chromePath } from './chrome.mjs';
 const require = createRequire(os.homedir() + '/code/tizen/douyin-tizen/spike/desktop-harness/package.json');
 const { chromium } = require('playwright-core');
 
@@ -31,7 +32,7 @@ window.P = p;
 
 /* --disable-web-security 要配独立的用户目录才完全生效（不然跨域框还是读不了），所以用 launchPersistentContext */
 const ctx = await chromium.launchPersistentContext(dir + '/profile', {
-  executablePath: os.homedir() + '/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  executablePath: chromePath(),
   args: ['--autoplay-policy=no-user-gesture-required', '--disable-web-security', '--allow-file-access-from-files', '--disable-site-isolation-trials'],
   userAgent: 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) 120.0.0.0/9.0 TV Safari/537.36',
 });

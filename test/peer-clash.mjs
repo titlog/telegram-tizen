@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createRequire } from 'node:module';
+import { chromePath } from './chrome.mjs';
 const require = createRequire(os.homedir() + '/code/tizen/douyin-tizen/spike/desktop-harness/package.json');
 const { chromium } = require('playwright-core');
 const esbuild = createRequire(new URL('../build/package.json', import.meta.url))('esbuild');
@@ -31,12 +32,7 @@ var fake = {};
 var TGLib = { create: async function () { return { client: fake, mode: "worker" }; } };
 </script><script>${seed.replace(/<\/script/g, '<\\/script')}</script><script>${tg.replace(/<\/script/g, '<\\/script')}</script>`;
 
-const candidates = [
-  process.env.CHROME,
-  os.homedir() + '/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].filter(Boolean);
-const browser = await chromium.launch({ executablePath: candidates.find(p => fs.existsSync(p)) });
+const browser = await chromium.launch({ executablePath: chromePath() });
 const page = await browser.newPage();
 page.on('pageerror', e => console.log('  pageerror ' + e.message));
 await page.route('https://tv.test/**', r => r.fulfill({ contentType: 'text/html', body: page0 }));

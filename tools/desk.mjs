@@ -4,12 +4,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { createRequire } from 'node:module';
+import { chromePath } from '../test/chrome.mjs';
 const require = createRequire(os.homedir() + '/code/tizen/douyin-tizen/spike/desktop-harness/package.json');
 const { chromium } = require('playwright-core');
 
 const conf = Object.fromEntries(fs.readFileSync(os.homedir() + '/.telegram-tizen.conf', 'utf8')
   .split('\n').filter(l => /^TG_/.test(l)).map(l => l.split('=')));
-const browser = await chromium.launch({ executablePath: os.homedir() + '/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing' });
+const browser = await chromium.launch({ executablePath: chromePath() });
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 page.on('console', m => { if (/^(tg|onerror|csp):/.test(m.text())) console.log(m.text()); });
 page.on('pageerror', e => console.log('pageerror', e.message));

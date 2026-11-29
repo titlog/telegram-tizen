@@ -2,12 +2,13 @@
  *   node test/run.mjs media/a_h264_fast.mp4 [media/b.mp4?start=30 …] */
 import os from 'node:os';
 import { createRequire } from 'node:module';
+import { chromePath } from './chrome.mjs';
 const require = createRequire(os.homedir() + '/code/tizen/douyin-tizen/spike/desktop-harness/package.json');
 const { chromium } = require('playwright-core');
 
 const PORT = process.env.PORT || 8768;
 const browser = await chromium.launch({
-  executablePath: os.homedir() + '/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  executablePath: chromePath(),
   args: ['--autoplay-policy=no-user-gesture-required'],
 });
 for (const arg of process.argv.slice(2)) {

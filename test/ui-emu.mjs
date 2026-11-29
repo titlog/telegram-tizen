@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { createRequire } from 'node:module';
+import { chromePath } from './chrome.mjs';
 const require = createRequire(os.homedir() + '/code/tizen/douyin-tizen/spike/desktop-harness/package.json');
 const { chromium } = require('playwright-core');
 
@@ -149,7 +150,7 @@ var TG = (function () {
 })();`;
 
 const browser = await chromium.launch({
-  executablePath: os.homedir() + '/Library/Caches/ms-playwright/chromium-1217/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing',
+  executablePath: chromePath(),
   args: ['--autoplay-policy=no-user-gesture-required', '--disable-web-security'],   // 电视上 widget 不受 CORS 约束，假站点的请求跨域
 });
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
