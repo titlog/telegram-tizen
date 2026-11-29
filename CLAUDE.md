@@ -14,6 +14,7 @@ app/js/tg.js      Telegram 这一层：来源（群/频道）、来源里的视�
 app/js/player.js  播放引擎：MediaSource + 音视频两个 SourceBuffer，按样本在文件里的位置顺序读、拼 ~1 秒一段；MKV 走 mkv.js 拆块
 app/js/mp4.js     自己写的渐进式 MP4 → fMP4：样本表 TypedArray、二分找关键帧、拼 moof+mdat（替掉了 mp4box）；也认 tx3g 字幕轨
 app/js/mkv.js     自己写的 MKV / WebM：读头和 Cues、按 Cluster 顺序拆块、算解码时间，交给 Mp4.fragmentFrames
+app/js/ts.js      自己写的 MPEG-TS / M2TS：和 mkv.js 同一套接口（读头和尾、拼 PES 拆帧、按码率猜跳转位置），播放器走 MKV 那条路
 app/js/music.js   放歌：整首下下来做成 blob 给 <audio>、队列、预先下下一首、放不起来跳过
 app/js/flac.js    FLAC 软件解码（电视解不了 FLAC）：后台线程里边下边解成 16 位 PCM，拼 WAV
 app/js/accounts.js  多账号：每个账号一个会话库（tg-session、tg-session-2…），每人一份的本地记录（scope），切换 = 重新加载
@@ -23,7 +24,8 @@ app/js/update.js  查新版本、下载、验签名、存进 localStorage；本�
 app/js/diag.js    诊断日志：每一行去掉身份记进一圈，出事或手动时传给开发者；接收地址在这里（config.js 不随更新下发）
 app/js/selftest.js  deploy.sh --diag / --loginexpiry / --samples / --music 才跑的那一段（电视上的自动走查）
 app/js/apikey.js  用哪组 API ID / Hash：电视上填过的 → 包里明文的（deploy.sh）→ 包里打乱过的（release.sh）；Telegram 拒了就回填写页
-app/js/i18n.js    界面语言：中文原句当键查英文（T("…")），跟系统语言、来源栏最下面切换
+app/js/i18n.js    界面语言：中文原句当键查英文（T("…")），跟系统语言、来源栏最下面切换（中、英、西、葡）
+app/js/lang-es.js / lang-pt.js  西语、葡语的表（I18n.add），键和 EN 一一对上
 app/js/subs.js    字幕：外挂文件（SRT/ASS/VTT，GBK/Big5 自动认）、tx3g、MKV 的文字和 PGS 图形字幕、画到屏幕上
 app/js/web.js     网页链接：按站点规则解析出视频地址（XHR，不行就隐藏框）；HLS 给 hls.js（vendor/hls.min.js），MP4 给播放引擎（httpSource）；列表页当来源
 app/js/sites.js   仓库里带的站点规则，只有 archive.org 一条（问公开接口挑 MP4），随更新下发
@@ -41,6 +43,7 @@ tools/release.sh  给陌生人的发布包 → dist/：git archive HEAD + 现打
 tools/collect.mjs 日志收集，:8097（抖音 :8098、bilibili :8099）
 test/check.mjs    mp4.js 离线校验（对照 ffprobe，拼出来的 fMP4 交给 ffmpeg 解码）
 test/compat.mjs   compat.js 在没有那些 API 的假引擎上补得对不对（deploy / release 卡着）
+test/check-ts.mjs   ts.js 离线校验（测试片 test/media/ts/，生成命令在文件头；对照 ffprobe，拼出来的 fMP4 交给 ffmpeg 解）
 test/check-mkv.mjs  mkv.js 离线校验（测试片 test/media/mkv/，生成命令在文件头；要 ffmpeg + mkvtoolnix）
 test/check-flac.mjs flac.js 离线校验（13 种 FLAC，PCM 和 ffmpeg 逐字节比）
 test/legacy-bigint.mjs  build/legacy/jsbi-bigint.js 对着原生 BigInt 随机对拍（deploy / release 卡着）
@@ -68,6 +71,7 @@ zsh tools/deploy.sh                              # 终端 2
 node test/check.mjs test/media/*.mp4             # 改 mp4.js 之后（测试片用 ffmpeg 生成，见 test/check.mjs 头）
 node test/check-mkv.mjs test/media/mkv/*.mkv test/media/mkv/*.webm   # 改 mkv.js 之后
 node test/check-flac.mjs                         # 改 flac.js 之后
+node test/check-ts.mjs test/media/ts/*           # 改 ts.js（或 mkv.js 导出给它的那几个函数）之后
 node test/check-subs.mjs                         # 改 subs.js 之后
 node test/i18n.mjs                               # 改了界面上的字之后
 node test/compat.mjs                             # 改 build/src/compat.js 之后（deploy 也跑）
@@ -112,7 +116,8 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   → [docs/网页链接.md](docs/网页链接.md)
 - **遥控器**：长按确认 650ms 开菜单，按住时的自动重复不算新的一下；在卡片上按确认进播放器 / 音乐画面，那一下的重复和松开也落在里面，
   等松开过一次才认确认键（`S.enterArmed`）。**CSS 滤镜在电视上很贵**，模糊用小图拉伸。→ [docs/界面.md](docs/界面.md)
-- **界面文字**：写中文、套 `T()`（app.js）/ `tx()`（别的文件），英文在 i18n.js；`test/i18n.mjs` 卡着。**界面语言没手动选过就跟系统语言、什么都不存**
+- **界面文字**：写中文、套 `T()`（app.js）/ `tx()`（别的文件），英文在 i18n.js，**西语、葡语在 lang-es.js / lang-pt.js，加一句三张表都加**；
+  `test/i18n.mjs` 卡着。**界面语言没手动选过就跟系统语言、什么都不存**
   （1.2.9 以前外国新用户第二次打开会变中文；被那样存成 zh 的一次性改回 en，`tg.lang.fix1`）。→ [docs/界面.md](docs/界面.md)
 - **隐私**：往日志放群名、片名、文件名、搜索词、地址、账号名、ID 一律 `Diag.priv()`，diag-verify 卡着。**API ID / Hash 不进仓库、日志、
   issue、发布说明。** → [docs/自动更新与诊断日志.md](docs/自动更新与诊断日志.md)、[docs/发布包与API-ID.md](docs/发布包与API-ID.md)

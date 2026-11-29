@@ -5,6 +5,7 @@
 <video id="v"></video>
 <script src="../app/js/mp4.js"></script>
 <script src="../app/js/mkv.js"></script>
+<script src="../app/js/ts.js"></script>
 <script src="../app/js/player.js"></script>
 <script>
 /* 桌面测试台：HTTP Range 当数据源，跑一套固定的动作，每步报一行（console，run.mjs 收）。
@@ -15,8 +16,8 @@
  *   fatal=1   出画面之前媒体元素出错、MediaSource 被摘掉：之后 95 秒里不能有 js 错误（以前第 90 秒读摘掉的 SourceBuffer 抛错）
  *   resume=ms 出画面后暂停这么久再接着放：要有「接着放（暂停了…）」那行
  *   ref=1     第一个请求报 FILE_REFERENCE_EXPIRED、数据源已经换好了引用（tg.js 标 freshRef）：要「马上」接着取，不等 2 秒
- *   TS 冒充 MP4：f=media/t_ts_as.mp4（ffmpeg -f lavfi -i testsrc=duration=5:size=320x240 -c:v libx264 -f mpegts test/media/t_ts_as.mp4）
- *             要「打不开」、说是 MPEG-TS、known */
+ *   TS 冒充 MP4：f=media/t_ts_as.mp4（生成命令见 app/js/selftest.js 里那一步）
+ *             11-29 起要放得出来（ts.js）；整部的 TS 用 f=media/ts/h264_aac.ts（生成方法见 test/check-ts.mjs 头）*/
 var q = new URLSearchParams(location.search);
 var video = document.getElementById("v");
 function R(s) { console.log("P: " + s); }

@@ -172,7 +172,9 @@ var TG = (function () {
             out.push({
                 id: p.id,
                 title: p.title || p.displayName || String(p.id),
-                kind: p.type === "user" ? "user" : (p.chatType === "channel" ? "channel" : "group")
+                kind: p.type === "user" ? "user" : (p.chatType === "channel" ? "channel" : "group"),
+                /* 最后一条消息的编号：没变就不用再问这个会话有几个视频（app.js 的 loadSources） */
+                top: (d.raw && d.raw.topMessage) || 0
             });
             if (++n >= (limit || 40)) { break; }
         }
@@ -264,13 +266,17 @@ var TG = (function () {
         (subFiles[k] = subFiles[k] || {})[m.id] = { name: d.fileName, date: m.date, id: m.id, doc: d, size: d.fileSize || 0 };
     }
     function stem(n) { return String(n || "").replace(/\.[a-z0-9]{2,4}$/i, "").toLowerCase().replace(/[\s._\-\[\]()（）【】]+/g, " ").trim(); }
-    /* 字幕文件名里的语言：chs / sc / 简 → 简体，cht / tc / 繁 → 繁体，两个都有 / 双语 → 中英 */
+    /* 字幕文件名里的语言：chs / sc / 简 → 简体，cht / tc / 繁 → 繁体，两个都有 / 双语 → 中英；es / spa / español / latino → 西班牙语，
+     * pt / por / pt-br / português → 葡萄牙语（西语、葡语界面挑字幕文件用，2026-11-29） */
     function subLang(name) {
         var n = stem(name).replace(/\s/g, "."), zh = /(^|\.)(chs|sc|gb|zh-?(hans|cn)|简体?|简中)(\.|$)/.test(n) || /简/.test(name),
             tw = /(^|\.)(cht|tc|big5|zh-?(hant|tw|hk)|繁體?|繁中)(\.|$)/.test(n) || /繁/.test(name),
             en = /(^|\.)(eng?|english)(\.|$)/.test(n) || /英/.test(name);
         if (/双语|雙語/.test(name) || ((zh || tw) && en)) { return "中英"; }
-        return zh ? "简体" : tw ? "繁体" : en ? "英文" : "";
+        if (zh || tw || en) { return zh ? "简体" : tw ? "繁体" : "英文"; }
+        if (/(^|\.)(es|spa|esp|es-?(la|lat|mx|419|es)|spanish|español|espanol|castellano|latino)(\.|$)/.test(n)) { return "西班牙语"; }
+        if (/(^|\.)(pt|por|ptbr|pt-?(br|pt)|portuguese|português|portugues|brazilian)(\.|$)/.test(n)) { return "葡萄牙语"; }
+        return "";
     }
     /* 给这个视频挑字幕文件：文件名同前缀最像（Movie.2001.1080p.mkv ↔ Movie.2001.1080p.chs.srt）；片名在文件名里；
      * 发的时间、消息编号挨着。分数 ≥ 1 才列，≥ 3 算「就是它」（app 自动打开）。 */
@@ -443,15 +449,21 @@ var TG = (function () {
         };
     }
 
-    /* Telegram 给视频另外转好的清晰度（messageMediaDocument.alt_documents）。现在只记进「播放」那行：高过 1088 的 H.264 在 Tizen 5.5 / 6.0
-     * 上解不了，要是这些片子有矮一档的，那些电视就能改放它 —— 先看别人电视上的片子有没有（2026-10-27）。 */
+    /* Telegram 给视频另外转好的清晰度（messageMediaDocument.alt_documents）。10-27 起只记进「播放」那行；11 月的诊断日志里
+     * 433 次播放 147 次带 H.264 的备选，14 次解码放不了的里 6 次有 —— 11-29 起原画放不了就改放它，长按确认的菜单里也能选（app.js 的 tryAlt）。
+     * 没有视频属性的（日志里 0x0 的那几份，多半是给流媒体用的分段清单）不是片子，不要。id 留着：下载时从消息里按它找回原始的文档
+     * （文件引用过期、重新取了消息，引用跟着换） */
     function altsOf(m) {
         var a = m.raw && m.raw.media && m.raw.media.altDocuments;
         if (!a || !a.length) { return []; }
-        return a.map(function (d) {
-            var v = (d.attributes || []).filter(function (x) { return x._ === "documentAttributeVideo"; })[0] || {};
-            return { w: v.w || 0, h: v.h || 0, codec: v.videoCodec || "", size: Number(d.size) || 0 };
+        var out = [];
+        a.forEach(function (d) {
+            if (!d || d._ !== "document") { return; }
+            var v = (d.attributes || []).filter(function (x) { return x._ === "documentAttributeVideo"; })[0];
+            if (!v || !v.w || !v.h) { return; }
+            out.push({ id: String(d.id), w: v.w, h: v.h, codec: v.videoCodec || "", size: Number(d.size) || 0 });
         });
+        return out;
     }
 
     /* 一首歌：歌名、歌手从音频属性里来（频道的说明文字多半是推广），没有就用文件名。封面是 Telegram 给的专辑图（缩略图） */
@@ -536,8 +548,15 @@ var TG = (function () {
 
     /* 播放器的数据源。Telegram 一次最多 512KB，请求不能跨 1MB 边界 → 起点按 512KB 对齐。
      * mtcute 的下载线程不管背压，throttle 在每块请求之前被 await（见 CLAUDE.md）。 */
-    function source(item) {
-        var CH = Player.CH, size = item.size;
+    /* alt：放 Telegram 转好的那一档（altsOf 里的一项），不给就是原画 */
+    function source(item, alt) {
+        var CH = Player.CH, size = alt ? alt.size : item.size;
+        /* 备选清晰度的原始文档：每次从当前的消息里按 id 找（重新取过消息，文件引用就是新的） */
+        function altRaw() {
+            var a = item.msg && item.msg.raw && item.msg.raw.media && item.msg.raw.media.altDocuments;
+            return (a || []).filter(function (d) { return d && d._ === "document" && String(d.id) === alt.id; })[0] || null;
+        }
+        function fileDc() { if (alt) { var r = altRaw(); return r && r.dcId; } return item.doc && item.doc.dcId; }
         /* 文件引用（file reference）过几个小时就失效：列表开着放久了再点播放，下载报 FILE_REFERENCE_EXPIRED。
          * 重新取一次这条消息拿新的引用，再抛出去 —— 播放器的重试会用新引用重新请求。 */
         async function* guard(it) {
@@ -564,7 +583,7 @@ var TG = (function () {
             size: size,
             /* 文件在哪个 DC、主连接在哪个 DC（播放器下载停了的时候记一行） */
             dcs: function () {
-                var f = item.doc && item.doc.dcId;
+                var f = fileDc();
                 return Promise.resolve().then(function () { return client.getPrimaryDcId(); }).then(function (p) {
                     return "：文件在 DC" + (f || "?") + "，主连接在 DC" + p + (f && f !== p ? "（下载走另一组连接）" : "");
                 });
@@ -577,19 +596,23 @@ var TG = (function () {
              * Telegram 那会儿整个不答话（重新取消息 15 秒没回），重建 DC2（就是主 DC）15 秒没回，之后下载、取消息、来源列表全是这句；
              * 重开应用 634ms 就连上了。这是第 2 步第一次在电视上跑，一次没帮上 */
             recover: async function (level) {
-                if (level === 1) { return (await refetch()) ? "取到了，文件在 DC" + (item.doc.dcId || "?") : "没取到（消息删了？）"; }
-                var dc = item.doc && item.doc.dcId;
+                if (level === 1) { return (await refetch()) ? "取到了，文件在 DC" + (fileDc() || "?") : "没取到（消息删了？）"; }
+                var dc = fileDc();
                 if (!dc) { return "不知道文件在哪个 DC，没动"; }
                 if (dc === await client.getPrimaryDcId()) { return "文件在主 DC" + dc + "，不拆主连接（拆了重建不成整个客户端就坏了），只重开"; }
                 await again(function () { return client.recreateDc(dc); });
                 return "DC" + dc + " 重建好了";
             },
             stream: function (offset, signal, throttle) {
-                var start = Math.floor(offset / CH) * CH;
-                return {
-                    start: start,
-                    iter: guard(client.downloadAsIterable(item.doc, { offset: start, fileSize: size, partSize: 512, abortSignal: signal, throttle: throttle }))
-                };
+                var start = Math.floor(offset / CH) * CH, input = item.doc, p = { offset: start, fileSize: size, partSize: 512, abortSignal: signal, throttle: throttle };
+                /* 备选清晰度：mtcute 没把它解析成文档对象，自己拼原始的位置，DC 另外给（downloadAsIterable 收 params.dcId） */
+                if (alt) {
+                    var r = altRaw();
+                    if (!r) { return { start: start, iter: guard((async function* () { throw new Error("这一档清晰度在消息里找不到了"); })()) }; }
+                    input = { _: "inputDocumentFileLocation", id: r.id, accessHash: r.accessHash, fileReference: r.fileReference, thumbSize: "" };
+                    p.dcId = r.dcId;
+                }
+                return { start: start, iter: guard(client.downloadAsIterable(input, p)) };
             }
         };
     }

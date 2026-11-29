@@ -1,16 +1,19 @@
-/* 界面语言：中文 / 英文（2026-10-18，开源后给外国用户）。
+/* 界面语言：中文 / 英文（2026-10-18，开源后给外国用户），西班牙语 / 葡萄牙语（2026-11-29：诊断日志里 45 台知道系统语言的电视，
+ * 英语 17、西班牙语 9、葡萄牙语 5、中文 2）。
  *
- * 写法：界面上的字照旧写中文，套一层 T("…")。中文原句就是键，英文模式下查 EN；查不到就原样显示中文（不会空着）。
+ * 写法：界面上的字照旧写中文，套一层 T("…")。中文原句就是键，英文模式下查 EN；西语 / 葡语查 lang-es.js / lang-pt.js（I18n.add），
+ * 那边缺的退回英文；都查不到就原样显示中文（不会空着）。
  * 带变量的用 {0} {1}：T("从 {0} 接着放", fmtTime(t))。test/i18n.mjs 检查每个 T("…") 和 index.html 里的 data-i18n 在 EN 里都有。
  * 日志（Log.report / R(...)）不翻，那是给开发看的。
  *
- * 选哪个：手动选过的（来源栏最下面那一项，存 tg.lang.v1）→ 没选过就跟电视的系统语言（zh 开头中文、别的英文），什么都不存。
+ * 选哪个：手动选过的（来源栏最下面那一项，存 tg.lang.v1）→ 没选过就跟电视的系统语言（zh、es、pt 开头的用那种，别的英文），什么都不存。
  * 1.2.9 以前还有一条「本地有看过的记录、上次的来源，就当是双语之前就在用、定成中文并存下来」：可「跟系统语言」从来不存，
  * 外国的新用户放过一部片子，第二次打开就被当成老用户、换成了中文（11 月的诊断日志里一再出现「升级前就在用（保持中文），系统语言 en-GB」，
  * 后面紧跟着观众自己切回英文）。只有中文界面的版本只在 10-18 开源当天那几个小时，第一个发布版 1.0.0 已经是双语，这条拿掉了。
  * 被它存成 zh 的电视：一次性改正（下面的 MIG），每台电视只做一次。
  *
- *   I18n.lang（"zh" | "en"）、I18n.t(key, ...)、I18n.date(d)、I18n.apply()（换掉 index.html 里 data-i18n 的元素）、I18n.set(lang)
+ *   I18n.lang（"zh" | "en" | "es" | "pt"）、I18n.t(key, ...)、I18n.date(d)、I18n.apply()（换掉 index.html 里 data-i18n 的元素）、I18n.set(lang)、
+ *   I18n.LANGS / I18n.NAMES（每种语言用它自己写的名字，选语言的菜单用）、I18n.add(lang, 表)
  */
 var I18n = (function () {
     "use strict";
@@ -33,7 +36,9 @@ var I18n = (function () {
             if (typeof Log !== "undefined") { Log.report("app", "界面语言：系统是 " + (sys || "空") + "，原来存的 zh 改成 en（一次性）"); }
         }
     }
-    if (lang !== "zh" && lang !== "en") { lang = /^zh/i.test(sys) ? "zh" : "en"; why = "跟系统语言"; }
+    var LANGS = ["zh", "en", "es", "pt"], NAMES = { zh: "中文", en: "English", es: "Español", pt: "Português" };
+    function fromSys(s) { return /^zh/i.test(s) ? "zh" : /^es/i.test(s) ? "es" : /^pt/i.test(s) ? "pt" : "en"; }
+    if (LANGS.indexOf(lang) < 0) { lang = fromSys(sys); why = "跟系统语言"; }
 
     var EN = {
         /* ---------- index.html ---------- */
@@ -187,6 +192,10 @@ var I18n = (function () {
         "正在打开…": "Opening…",
         "缓冲中…": "Buffering…",
         "换音轨…": "Switching audio…",
+        "换清晰度…": "Switching quality…",
+        "清晰度": "Quality",
+        "原画": "Original",
+        "这台电视放不了原画，改放 Telegram 转好的 {0}": "This TV can't play the original, so playing Telegram's {0} version",
         "正在解析网页…": "Reading the web page…",
         "从 {0} 接着放": "Resuming from {0}",
         "看完了": "Finished",
@@ -242,7 +251,6 @@ var I18n = (function () {
         "mdat 一直到文件尾，没有 moov": "No moov: the media data runs to the end of the file",
         "已经是分段 MP4（fragmented），还不支持": "Fragmented MP4 isn't supported yet",
         "不认识的文件格式（不是 MP4 也不是 MKV）": "Unknown file format (neither MP4 nor MKV)",
-        "这个文件其实是 MPEG-TS 格式（不是真的 MP4），这个应用放不了这种格式": "This file is actually MPEG-TS (not a real MP4), a format this app can't play",
         "下载停了：{0} 秒一个字节都没收到，重连过也一样。检查一下网络，退出来再放一次":
             "The download stopped: nothing arrived for {0} seconds, even after reconnecting. Check the network, then go back and play it again",
         "读到文件尾也没找到 moov": "No moov found before the end of the file",
@@ -337,20 +345,32 @@ var I18n = (function () {
     };
 
     function fill(s, args, from) { return String(s).replace(/\{(\d)\}/g, function (m, i) { var v = args[+i + from]; return v === undefined ? m : v; }); }
-    function t(key) { return fill(lang === "en" && EN[key] !== undefined ? EN[key] : key, arguments, 1); }
+    var TABLES = { en: EN };
+    function add(l, table) { TABLES[l] = table; }
+    function look(key) {
+        if (lang === "zh") { return key; }
+        var tb = TABLES[lang];
+        return tb && tb[key] !== undefined ? tb[key] : EN[key] !== undefined ? EN[key] : key;
+    }
+    function t(key) { return fill(look(key), arguments, 1); }
 
-    var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    /* 卡片上的日期：今年的不写年 */
+    var MON = {
+        en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+        es: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"],
+        pt: ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+    };
+    /* 卡片上的日期：今年的不写年。英文「Nov 28, 2025」，西语 / 葡语「28 nov 2025」 */
     function date(d) {
         if (!d) { return ""; }
         var y = d.getFullYear() !== new Date().getFullYear();
-        if (lang === "en") { return MON[d.getMonth()] + " " + d.getDate() + (y ? ", " + d.getFullYear() : ""); }
+        if (lang === "en") { return MON.en[d.getMonth()] + " " + d.getDate() + (y ? ", " + d.getFullYear() : ""); }
+        if (MON[lang]) { return d.getDate() + " " + MON[lang][d.getMonth()] + (y ? " " + d.getFullYear() : ""); }
         return (y ? d.getFullYear() + "年" : "") + (d.getMonth() + 1) + "月" + d.getDate() + "日";
     }
 
     /* index.html 里带 data-i18n 的元素：里面的 HTML 就是键 */
     function apply() {
-        document.documentElement.lang = lang === "en" ? "en" : "zh";
+        document.documentElement.lang = lang;
         document.title = t("TG 视频");
         var els = document.querySelectorAll("[data-i18n]");
         for (var i = 0; i < els.length; i++) { els[i].innerHTML = t(els[i].innerHTML.trim()); }
@@ -358,6 +378,7 @@ var I18n = (function () {
 
     function set(l) { put(KEY, l); }
 
-    return { lang: lang, sys: sys, why: why, t: t, date: date, apply: apply, set: set, keys: function () { return Object.keys(EN); } };
+    return { lang: lang, sys: sys, why: why, t: t, date: date, apply: apply, set: set, add: add, LANGS: LANGS, NAMES: NAMES,
+             keys: function () { return Object.keys(EN); }, table: function (l) { return TABLES[l]; } };
 })();
 var T = I18n.t;

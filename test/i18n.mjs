@@ -1,7 +1,8 @@
-/* 界面双语的检查（i18n.js）：
+/* 界面多语的检查（i18n.js；西语、葡语在 lang-es.js / lang-pt.js）：
  *   1. 代码里每个 T("…") / tx("…") 的键、index.html 里每个 data-i18n 元素，英文字典里都要有，{0} {1} 一样多；
  *   2. app.js 里往屏幕上写字的那几种地方（toast / innerHTML / textContent / spin / label / h:）不能直接写中文（要套 T）；
- *   3. 只在运行时拼出来的键（语种名、编码名、字幕文件的语言）也要在字典里。
+ *   3. 只在运行时拼出来的键（语种名、编码名、字幕文件的语言）也要在字典里；
+ *   5. 西语、葡语的表和英文的键一一对上，{0}、HTML 标签、箭头一样，没有空的、没有原样抄英文的长句。
  *   node test/i18n.mjs */
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -59,7 +60,13 @@ const langCases = [
   ['新装、英文系统', {}, 'en-GB', 'en'],
   ['新装、中文系统', {}, 'zh-CN', 'zh'],
   ['外国的新用户放过片子、第二次打开（以前会变成中文）', { ...seen, 'tg.lang.fix1': '1' }, 'en-GB', 'en'],
-  ['外国的新用户放过片子、改正之前装的', seen, 'es-MX', 'en'],
+  ['外国的新用户放过片子、改正之前装的', seen, 'es-MX', 'es'],
+  ['新装、西语系统', {}, 'es-CO', 'es'],
+  ['新装、葡语系统', {}, 'pt-BR', 'pt'],
+  ['新装、俄语系统：英文', {}, 'ru-RU', 'en'],
+  ['手动选的 es、系统是英文：留着', { 'tg.lang.v1': 'es', 'tg.lang.fix1': '1' }, 'en-US', 'es'],
+  ['手动选的 pt、系统是中文：留着', { 'tg.lang.v1': 'pt', 'tg.lang.fix1': '1' }, 'zh-CN', 'pt'],
+  ['存的不认识的语言：跟系统', { 'tg.lang.v1': 'fr', 'tg.lang.fix1': '1' }, 'pt-PT', 'pt'],
   ['被旧的那条存成 zh、系统不是中文：一次性改成 en', { ...seen, 'tg.lang.v1': 'zh' }, 'en-GB', 'en'],
   ['存的 zh、系统是中文：不动', { ...seen, 'tg.lang.v1': 'zh' }, 'zh-TW', 'zh'],
   ['改正过之后手动选的 zh：留着', { 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'en-US', 'zh'],
@@ -81,6 +88,28 @@ for (const [name, stored, sys, want] of langCases) {
   if (again.lang !== 'zh' || again.logs.length) fail(`语言：改正之后手动选的中文没留住（${again.lang}，${again.logs.join(' / ')}）`);
 }
 console.log(`  语言：${langCases.length + 2} 种情况`);
+
+/* 5. 西语、葡语 */
+const tags = (s) => (String(s).match(/<\/?[a-z]+[^>]*>/gi) || []).join('');
+const arrows = (s) => (String(s).match(/[←→↑↓]/g) || []).join('');
+for (const l of ['es', 'pt']) {
+  const c = { navigator: { language: l }, localStorage: { getItem: () => null, setItem() {} }, document: {} };
+  vm.createContext(c);
+  vm.runInContext(['i18n.js', 'lang-' + l + '.js'].map(f => fs.readFileSync(ROOT + 'app/js/' + f, 'utf8')).join('\n') + ';this.I18n = I18n;', c);
+  const tb = c.I18n.table(l) || {}, en = I18n;
+  if (c.I18n.lang !== l) fail(`${l}：系统语言 ${l} 没选上（${c.I18n.lang}）`);
+  for (const k of keys) {
+    const v = tb[k], e = en.t(k);
+    if (typeof v !== 'string' || !v.trim()) { fail(`${l}：缺「${k}」`); continue; }
+    if (holes(v) !== holes(e)) fail(`${l}：占位符对不上「${k}」→「${v}」`);
+    if (tags(v) !== tags(e)) fail(`${l}：HTML 标签对不上「${k}」→「${v}」`);
+    if (arrows(v) !== arrows(e)) fail(`${l}：箭头对不上「${k}」→「${v}」`);
+    if (v === e && e.length > 24 && /[a-z]{4} [a-z]{4}/i.test(e)) fail(`${l}：和英文一字不差（没翻？）「${k}」→「${v}」`);
+  }
+  for (const k of Object.keys(tb)) if (!keys.has(k)) fail(`${l}：英文里没有的键「${k}」`);
+  if (c.I18n.t('搜索') === '搜索' || c.I18n.t('从 {0} 接着放', '1:00') === en.t('从 {0} 接着放', '1:00')) fail(`${l}：t() 没走这张表`);
+  console.log(`  ${l}：${Object.keys(tb).length} 条，日期 ${c.I18n.date(new Date(2025, 10, 28))} / ${c.I18n.date(new Date())}，例：「${c.I18n.t('从 {0} 接着放', '12:34')}」`);
+}
 
 /* 日期 */
 console.log('  日期：' + I18n.date(new Date(2025, 9, 18)) + ' / ' + I18n.date(new Date()));

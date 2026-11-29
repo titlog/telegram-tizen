@@ -36,9 +36,13 @@
 
 - **扫码登录**（[mtcute](https://github.com/mtcute/mtcute)，客户端跑在后台线程，界面不卡），会话活得过重新安装。
 - **来源栏**只列有视频的群和频道；视频网格三列，记得每部看到哪里，开机直接进上次的来源。
-- **自己写的 MP4 / MKV 解析 + MSE 边下边播**：2.6GB 的电影 5.8 秒出画面，跳到没缓冲的地方 0.6 秒；
+- **自己写的 MP4 / MKV / MPEG-TS 解析 + MSE 边下边播**：2.6GB 的电影 5.8 秒出画面，跳到没缓冲的地方 0.6 秒；
   音视频在文件里隔得很远的片子分两路读。当文件发的视频（MKV、不压缩发的 MP4）也在网格里。
   MKV 支持 H.264 / HEVC / VP9 / AV1，AAC / AC-3 / E-AC-3 / Opus / FLAC（DTS、TrueHD 电视放不了）。
+- **MPEG-TS**：录下来的 `.ts`、蓝光的 `.m2ts`、改成 `.mp4` 发上来的 TS 都能放，H.264 / HEVC，AAC / MP3 / AC-3 / E-AC-3。
+  TS 没有索引，跳转会落在选的位置前后几秒。
+- **Telegram 转好的清晰度**：Telegram 给不少视频另外转了几档 H.264。长按确认的菜单里有「清晰度」可以选（网慢就选小的）；
+  原画电视解不了时自动改放其中一档，这部片子以后就直接放它。
 - **多音轨、字幕**：播放时长按确认键开菜单，换音轨（国语 / 粤语 / 原声）、开字幕、调字幕时间。
   字幕可以是片子里带的（MP4 的 mov_text，MKV 的 SRT / ASS / PGS 图形字幕），也可以是和片子发在同一个群里的
   `.srt` / `.ass` 文件（GBK、Big5 编码也认）。对白不是中文时自动开中文字幕。
@@ -53,7 +57,8 @@
   `app/js/sites.local.js` 里（不进仓库），格式见 [`app/js/web.js`](app/js/web.js) 开头。有 DRM 的正版平台放不了，YouTube 也不做。
 - 切到别的应用再回来，自动重连。
 - **一台电视好几个账号**：来源栏里的「账号」可以添加（扫码）、切换（不用重新扫码）、退出。每个人的来源、看到哪里各记各的。
-- **中英双语界面**：跟电视的系统语言走（系统是中文就中文，别的都英文），来源栏最下面可以切换。
+- **界面有中文、英文、西班牙语、葡萄牙语**：跟电视的系统语言走（系统是中文、西语、葡语就用那种，别的都英文），
+  来源栏最下面的「语言 · Language」可以换。
 - **自动更新**（1.1.0 起）：开着应用时查到新版本就在后台下载，下次打开生效，屏幕上提示「已更新到 x.y.z」。
 - **诊断日志**（1.1.0 起）：出问题时，应用会收集一些排查必要的运行信息传给开发者，不会泄露个人隐私。来源栏的「设置」里可以关掉；
   出错的画面和设置页上有一个码，手机扫了就是一个开好的 GitHub issue，这台电视的编号已经填好，开发者能对上日志。
@@ -153,7 +158,7 @@ zsh tools/deploy.sh          # 终端 2
 ```
 
 桌面上的测试在 `test/`：`check.mjs` 对照 ffprobe 校验 MP4 解析，`check-mkv.mjs` 逐帧校验 MKV 解析，`check-subs.mjs` 校验字幕
-（PGS 和 ffmpeg 的渲染逐像素比），`check-flac.mjs` 拿 ffmpeg 逐字节对 FLAC 解码，`legacy-bigint.mjs` 拿原生 BigInt 对拍 Tizen 5.0 那份的大数运算，`run.mjs` 测播放引擎，`ui-emu.mjs` 用假数据把界面走一遍并截图，`readme-shots.mjs` 重拍 README 里的截图，`i18n.mjs` 检查界面上每句话都有英文，`apikey.mjs` 走一遍 API ID 从哪来和填写页（`ui-emu.mjs`、`readme-shots.mjs` 加 `UILANG=en` 跑英文界面）。
+（PGS 和 ffmpeg 的渲染逐像素比），`check-flac.mjs` 拿 ffmpeg 逐字节对 FLAC 解码，`legacy-bigint.mjs` 拿原生 BigInt 对拍 Tizen 5.0 那份的大数运算，`run.mjs` 测播放引擎，`ui-emu.mjs` 用假数据把界面走一遍并截图，`readme-shots.mjs` 重拍 README 里的截图，`check-ts.mjs` 拿 ffprobe 逐帧对 MPEG-TS 的解析，`i18n.mjs` 检查界面上每句话都有英文、西语、葡语，`apikey.mjs` 走一遍 API ID 从哪来和填写页（`ui-emu.mjs`、`readme-shots.mjs` 加 `UILANG=en` 跑英文界面）。
 它们要 Playwright 和 ffmpeg（MKV 那套还要 mkvtoolnix），测试片自己生成（见各文件开头）。结论和调试方法在 [`CLAUDE.md`](CLAUDE.md)，每件事的前因后果和测量记录按主题在 [`docs/`](docs/)。
 
 ## 目录
@@ -161,7 +166,7 @@ zsh tools/deploy.sh          # 终端 2
 ```
 app/          客户端（ES5，没有构建步骤；mtcute 打成 js/tg.bundle.js 和 Tizen 5.0 用的 js/tg.legacy.js，deploy.sh 现打）
   js/app.js      界面和遥控器：登录、网格、播放器、菜单、下一集、搜索
-  js/i18n.js     界面语言：中文 / 英文
+  js/i18n.js     界面语言：中文 / 英文；西语、葡语在 js/lang-es.js、js/lang-pt.js
   js/accounts.js 多账号：每个账号一个会话库，每人一份的本地记录
   js/apikey.js   用哪组 Telegram API ID：安装包带的，或者电视上填的
   js/boot.js     这次跑哪份代码：安装包的，还是自动更新下载、验过签名的新版本
@@ -171,6 +176,7 @@ app/          客户端（ES5，没有构建步骤；mtcute 打成 js/tg.bundle.
   js/player.js   MSE 播放引擎
   js/mp4.js      渐进式 MP4 → fMP4
   js/mkv.js      MKV / WebM → fMP4
+  js/ts.js       MPEG-TS / M2TS → fMP4
   js/subs.js     字幕：文件、片子里的文字字幕、PGS、画到屏幕上
   js/cover.js    封面：解一帧、维基百科海报
   js/music.js    音乐：整首下下来放、队列、预先下下一首

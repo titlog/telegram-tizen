@@ -13,8 +13,9 @@ the TV. Everything Telegram can play on a phone — MP4s sent as videos, MKVs an
 `.m3u8` streams — plays here. **It is not screen mirroring:** the TV fetches the original file itself, so you get
 the original picture quality, and your phone is free as soon as the message is sent.
 
-> **The interface is in English or Chinese.** It follows the TV's system language — Chinese if the TV is set to
-> Chinese, English otherwise — and the last entry of the source list switches it.
+> **The interface is in English, Spanish, Portuguese or Chinese.** It follows the TV's system language — Spanish,
+> Portuguese or Chinese if the TV is set to one of those, English otherwise — and the last entry of the source list
+> (Language) switches it.
 
 > **Not affiliated with Telegram or Samsung.** A personal project, MIT licence.
 > Sister projects: [bilibili-tizen](https://github.com/titlog/bilibili-tizen),
@@ -50,7 +51,7 @@ the original picture quality, and your phone is free as soon as the message is s
   supported.
 - **Source list** of only the chats that actually contain videos. It opens straight into the chat you used last and
   remembers how far you got in every video.
-- **Hand-written MP4 and MKV parsers feeding Media Source Extensions.** Measured on the TV: a 2.6 GB, 3 h 39 min
+- **Hand-written MP4, MKV and MPEG-TS parsers feeding Media Source Extensions.** Measured on the TV: a 2.6 GB, 3 h 39 min
   film shows its first frame in 5.8 s, and a jump to a part that is not downloaded yet plays in 0.6 s. Files whose
   audio and video are stored far apart (some 4K releases) are read along two paths so resuming does not have to
   download hundreds of megabytes first.
@@ -58,6 +59,11 @@ the original picture quality, and your phone is free as soon as the message is s
   list them. MKV/WebM support: H.264, HEVC, VP9 and AV1 video; AAC, AC-3, E-AC-3, Opus and FLAC
   audio. These TVs cannot decode DTS or TrueHD; when a file has another audio track the player switches to it,
   otherwise it plays without sound and says so.
+- **MPEG-TS** — `.ts` recordings, Blu-ray `.m2ts`, and TS files that were renamed `.mp4`: H.264 and HEVC video;
+  AAC, MP3, AC-3 and E-AC-3 audio. A TS file has no index, so a jump lands within a few seconds of the spot you chose.
+- **Telegram's own lower resolutions.** Telegram keeps extra H.264 versions of many videos. Hold OK for the Quality
+  section of the menu (handy on a slow connection), and when the TV can't decode the original, the app switches to one
+  of them by itself and remembers that for the video.
 - **Audio tracks and subtitles.** Hold OK while a video plays to open a menu: switch audio tracks (dubs, original,
   commentary), turn subtitles on, or shift their timing in 0.5 s steps. Subtitles can come from inside the file
   (mov_text in MP4; SRT, ASS and PGS image subtitles in MKV) or from an `.srt` / `.ass` / `.vtt` file posted in
@@ -242,13 +248,14 @@ mkvtoolnix for the MKV set), with the commands at the top of each script:
 |---|---|
 | `check.mjs` | MP4 parser against ffprobe; the rebuilt fragments decoded by ffmpeg |
 | `check-mkv.mjs` | MKV parser frame by frame against ffprobe, including lacing, header stripping, missing Cues |
+| `check-ts.mjs` | MPEG-TS parser frame by frame against ffprobe: H.264 / HEVC, five audio formats, M2TS, timestamp wrap-around |
 | `check-subs.mjs` | subtitle encodings and formats; PGS rendering compared pixel by pixel with ffmpeg |
 | `check-flac.mjs` | the FLAC decoder, byte for byte against ffmpeg |
 | `legacy-bigint.mjs` | the big-number code of the Tizen 5.0 build, against native BigInt |
-| `i18n.mjs` | every interface string has an English translation |
+| `i18n.mjs` | every interface string has English, Spanish and Portuguese translations |
 | `apikey.mjs` | where the API ID comes from, and the screen for entering one |
 | `run.mjs` | the playback engine in Chromium over a throttled server that imitates Telegram |
-| `ui-emu.mjs` | the whole interface with fake data, driven by key presses, with screenshots (`UILANG=en` for English) |
+| `ui-emu.mjs` | the whole interface with fake data, driven by key presses, with screenshots (`UILANG=en` for English, `ONLY=lang` for Spanish and Portuguese) |
 | `readme-shots.mjs` | retakes the screenshots above (`UILANG=en` for these, without it the Chinese set) |
 
 Conclusions and how to debug are in [`CLAUDE.md`](CLAUDE.md); the story behind each one, with measurements, is in
@@ -259,7 +266,7 @@ Conclusions and how to debug are in [`CLAUDE.md`](CLAUDE.md); the story behind e
 ```
 app/              the client (no build step; mtcute is bundled into js/tg.bundle.js, and js/tg.legacy.js for Tizen 5.0, by deploy.sh)
   js/app.js         screens and remote keys: sign-in, grid, player, menu, next episode, search
-  js/i18n.js        interface language: English / Chinese
+  js/i18n.js        interface language: Chinese / English; Spanish and Portuguese in js/lang-es.js, js/lang-pt.js
   js/accounts.js    several accounts: one session database each, per-person local records
   js/apikey.js      which Telegram API ID to use: the one the package ships with, or one entered on the TV
   js/boot.js        which code this launch runs: the package's, or a newer signed version downloaded by the self-update
@@ -269,6 +276,7 @@ app/              the client (no build step; mtcute is bundled into js/tg.bundle
   js/player.js      MSE playback engine
   js/mp4.js         progressive MP4 → fragmented MP4
   js/mkv.js         MKV / WebM demuxer → fragmented MP4
+  js/ts.js          MPEG-TS / M2TS demuxer → fragmented MP4
   js/subs.js        subtitles: files, embedded text, PGS, rendering
   js/cover.js       covers: a decoded frame, Wikipedia posters
   js/music.js       music: download the whole track and play it, queue, prefetch the next one

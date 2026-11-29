@@ -180,7 +180,7 @@
     }
 
     async function sintel() {
-        var zh = I18n.lang !== "en", orig = { source: TG.source, subtitlesFor: TG.subtitlesFor, download: TG.download };
+        var zh = I18n.lang === "zh", orig = { source: TG.source, subtitlesFor: TG.subtitlesFor, download: TG.download };
         /* 数据源用 web.js 的 httpSource（网页链接里的 MP4 也是它）：顺带看电视上读不读得到 Content-Range（不给大小提示） */
         var src = await Web.httpSource(SINTEL);
         check("探 MKV 的大小（Content-Range）", src.size === 1180090590 && !src.sizeFrom, src.size + " 字节，" + src.probeMs + "ms");
@@ -282,12 +282,16 @@
             await localPlay("g_qt_wave.mov", "QuickTime 写法的声音条目（mp4a 在 wave 里）放起来", { pause: true });
             await localPlay("h_opus_chmismatch.mp4", "Opus 条目的声道数和 dOps 对不上的放起来");
             await localPlay("l_frag.mp4", "分段 MP4（fragmented）整份读进来放起来");
-            /* 标着 video/mp4 的 MPEG-TS（11-16…25 五份上传，以前是「不认识的文件格式」、当出事）：
-             * ffmpeg -f lavfi -i testsrc=duration=5:size=320x240 -c:v libx264 -f mpegts test/media/t_ts_as.mp4 */
-            await localPlay("t_ts_as.mp4", "标成 MP4 的 MPEG-TS：说是 MPEG-TS、不放码、不当出事", { refuse: /MPEG-TS/ });
+            /* 标着 video/mp4 的 MPEG-TS（11 月 50 台电视里 7 台，以前说「这个应用放不了这种格式」）：11-29 起 ts.js 放。
+             * ffmpeg -f lavfi -i testsrc=duration=5:size=320x240:rate=25 -f lavfi -i sine=frequency=440:duration=5 -c:v libx264 -pix_fmt yuv420p
+             *   -c:a aac -b:a 96k -f mpegts test/media/t_ts_as.mp4（yuv420p：testsrc 默认出来是 High 4:4:4，电视解不了）；
+             * 蓝光的 M2TS（192 字节一包、AAC 写成私有流）：test/check-ts.mjs 头上那几条 */
+            await localPlay("t_ts_as.mp4", "标成 MP4 的 MPEG-TS 放起来（ts.js）");
+            await localPlay("ts/h264_aac.m2ts", "蓝光 M2TS（192 字节一包）放起来");
             await webPlay("Sita_Sings_the_Blues", true);
             await webPlay("TheGeneral1926", false);
             await sintel();
+            await altCheck("备选清晰度");
         } catch (e) { R("中止：" + (e && e.message)); }
         R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
     }
@@ -496,6 +500,36 @@
                                          wait(60000).then(function () { return "60 秒没出画面"; })]);
         var ok = opened === true && await until(function () { return v.currentTime > 3 ? true : null; }, 20000);
         check(label + "：下载并放 3 秒（" + (it.asFile ? "文件" : "视频") + " " + Math.round(it.size / 1048576) + "MB）", !!ok,
+              (Date.now() - t0) + "ms，" + (opened === true ? "t=" + v.currentTime.toFixed(1) + "，" + v.videoWidth + "x" + v.videoHeight : opened));
+        try { p.close(); } catch (e) {}
+        v.remove();
+        await altCheck(label + "：备选清晰度");
+    }
+    /* Telegram 转好的清晰度（tg.js 的 source(item, alt)：mtcute 不解析它，自己拼 inputDocumentFileLocation、DC 另给，2026-11-29）：
+     * 真的下一档、放 3 秒。找上次的群，没有就往来源栏前几个群里找带 H.264 备选的片子，挑最小的一档（快）。单独的播放器，不碰观看进度 */
+    async function altCheck(label) {
+        var srcs = [Store.lastSource()], it = null, a = null, looked = 0;
+        try { srcs = srcs.concat(await TG.sources(8)); } catch (e) {}
+        srcs = srcs.filter(function (s, i) { return s && s.kind !== "web" && srcs.findIndex(function (x) { return x && x.id === s.id; }) === i; });
+        for (var i = 0; i < srcs.length && !a; i++) {
+            var page;
+            try { page = await TG.videos(srcs[i].id, undefined, 40); looked++; } catch (e) { continue; }
+            page.items.forEach(function (x) {
+                if (a || !x.alts) { return; }
+                var h = x.alts.filter(function (y) { return /^(h264|avc)/i.test(y.codec); }).sort(function (p, q) { return p.size - q.size; })[0];
+                if (h) { it = x; a = h; }
+            });
+        }
+        if (!a) { R(label + "：看了 " + looked + " 个群，没有带 H.264 备选清晰度的片子，跳过"); return; }
+        var v = document.createElement("video");
+        v.muted = true;
+        v.style.cssText = "position:absolute;left:0;top:0;width:320px;height:180px;z-index:99";
+        document.body.appendChild(v);
+        var p = Player.create(v, function (s) { R("（" + label + "）" + s); }, function () {}), t0 = Date.now();
+        var opened = await Promise.race([p.open(TG.source(it, a), { startAt: 0 }).then(function () { return true; }, function (e) { return "出错：" + (e && e.message); }),
+                                         wait(60000).then(function () { return "60 秒没出画面"; })]);
+        var ok = opened === true && await until(function () { return v.currentTime > 3 ? true : null; }, 20000);
+        check(label + "：Telegram 转好的 " + a.w + "x" + a.h + " " + a.codec + " " + Math.round(a.size / 1048576) + "MB 下载并放 3 秒（原画 " + it.width + "x" + it.height + "）", !!ok,
               (Date.now() - t0) + "ms，" + (opened === true ? "t=" + v.currentTime.toFixed(1) + "，" + v.videoWidth + "x" + v.videoHeight : opened));
         try { p.close(); } catch (e) {}
         v.remove();

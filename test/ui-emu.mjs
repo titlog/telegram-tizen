@@ -36,6 +36,12 @@ const addExtra = (path, o) => { if (!fs.existsSync(`${ROOT}test/media/${path}`))
 addExtra('ui/multi.mp4', { title: '双音轨 + 内嵌字幕', fileName: 'Double.Audio.2020.mp4', duration: 60 });
 addExtra('ui/ep2.mp4', { title: '测试剧 第2集', fileName: 'ep2.mp4', duration: 12 });
 addExtra('ui/ep1.mp4', { title: '测试剧 第1集', fileName: 'ep1.mp4', duration: 12 });
+/* 备选清晰度（ONLY=alt）：原画是 MPEG-4 Part 2（桌面 Chrome 的 MSE 不认 mp4v，和电视上「编码放不了」一样），Telegram 转好的一档是能放的 H.264；
+ * 另一部原画能放、也有一档，菜单里手动换。mp4v.mp4：ffmpeg -f lavfi -i testsrc=duration=20:size=640x360:rate=25 -f lavfi -i sine=frequency=440:duration=20
+ *   -c:v mpeg4 -q:v 5 -g 25 -c:a aac -b:a 96k -ac 2 -movflags +faststart ui/mp4v.mp4 */
+const altOf = (path, w, h) => fs.existsSync(`${ROOT}test/media/${path}`) ? [{ id: 'alt:' + path, w, h, codec: 'h264', size: fs.statSync(`${ROOT}test/media/${path}`).size, path }] : [];
+addExtra('ui/mp4v.mp4', { title: '备选清晰度 原画放不了', fileName: 'mp4v.mp4', duration: 20, width: 640, height: 360, alts: altOf('a_h264_fast.mp4', 640, 360) });
+addExtra('ui/ep1.mp4', { title: '备选清晰度 手动换', fileName: 'ep1b.mp4', duration: 12, width: 640, height: 360, alts: altOf('ui/ep2.mp4', 320, 180) });
 /* 放不了的：字幕文件冒充的 MP4（ONLY=report） */
 addExtra('ui/ext_gbk.srt', { title: '坏文件 Broken', fileName: 'broken.mp4', duration: 60 });
 for (const f of fs.existsSync(`${ROOT}test/media/mkv`) ? fs.readdirSync(`${ROOT}test/media/mkv`).filter(f => /\.(mkv|webm)$/.test(f)).sort() : []) {
@@ -115,10 +121,12 @@ var TG = (function () {
       var st = Accounts.active().storage, logged = JSON.parse(localStorage.getItem("stub.logged") || '["tg-session"]');
       localStorage.setItem("stub.logged", JSON.stringify(logged.filter(function (x) { return x !== st; })));
     },
-    videoCount: async function (src) { await new Promise(function (r) { setTimeout(r, 150); }); if (src === 7) { throw new Error("Telegram API error 400: CHANNEL_PRIVATE"); } return src === 3 || src === 4 ? 0 : 5; },
-    sources: async function () { return [{ id: "me", title: "Test", kind: "group" }, { id: 1, title: "视频分享群", kind: "group" }, { id: 4, title: "BotFather", kind: "user" },
+    /* window.__vc：问过几次「有几个视频」（ONLY=scan）；stub.tops：各来源最后一条消息的编号，默认 1 */
+    videoCount: async function (src) { window.__vc = (window.__vc || 0) + 1; await new Promise(function (r) { setTimeout(r, 150); }); if (src === 7) { throw new Error("Telegram API error 400: CHANNEL_PRIVATE"); } return src === 3 || src === 4 ? 0 : 5; },
+    sources: async function () { var tops = JSON.parse(localStorage.getItem("stub.tops") || "{}");
+      return [{ id: "me", title: "Test", kind: "group" }, { id: 1, title: "视频分享群", kind: "group" }, { id: 4, title: "BotFather", kind: "user" },
       { id: 2, title: "一个名字特别长的频道名字特别长的频道", kind: "channel" }, { id: 3, title: "空的群", kind: "group" }, { id: 6, title: "音乐频道", kind: "channel" },
-      { id: 7, title: "退出了的频道", kind: "channel" }]; },
+      { id: 7, title: "退出了的频道", kind: "channel" }].map(function (s) { s.top = tops[s.id] || 1; return s; }); },
     videos: async function (src) { await new Promise(function (r) { setTimeout(r, 300); });
       if (src === 7) { throw new Error("Telegram API error 400: CHANNEL_PRIVATE"); }
       var list = src === 3 ? [] : src === 6 ? MUSIC : src === 1 ? ITEMS.slice(0, 3) : ITEMS; return { items: list, next: undefined, total: list.length }; },
@@ -128,7 +136,7 @@ var TG = (function () {
         return { url: URL.createObjectURL(new Blob([ab], { type: "image/jpeg" })), bytes: ab }; }
       var b = await (await fetch("/test/media/thumbs/" + it.file + ".jpg")).arrayBuffer();
       return { url: URL.createObjectURL(new Blob([b], { type: "image/jpeg" })), bytes: b }; },
-    source: function (it) { return httpSource("/test/media/" + (it.path || it.file + ".mp4"), it.size); },
+    source: function (it, alt) { return alt ? httpSource("/test/media/" + alt.path, alt.size) : httpSource("/test/media/" + (it.path || it.file + ".mp4"), it.size); },
     search: async function (q) { await new Promise(function (r) { setTimeout(r, 200); });
       if (q === "__fail__") { throw new Error("FLOOD_WAIT_30"); }
       var list = EXTRA.filter(function (it) { return it.title.indexOf(q) >= 0; }); return { items: list, next: undefined, total: list.length }; },
@@ -631,5 +639,88 @@ if (process.env.ONLY === 'gone') {
   const r2 = await ring();
   console.log('  陌生人扫上之后：', JSON.stringify(a), '日志' + (/扫码登录的是另一个人/.test(r2) ? '有' : '没有') + '「另一个人」那行，' + (/对不上/.test(r2) ? '还有「对不上」' : '没有「对不上」'));
   await page.evaluate(() => localStorage.removeItem('stub.stranger'));
+}
+/* ---------- 西语、葡语界面（ONLY=lang 才跑）：主页、来源栏、语言菜单、设置、账号、扫码页、播放中的菜单各截一张（logs/ui-es-*.png、ui-pt-*.png），
+ * 看字长了有没有挤出框；语言菜单四种都在、当前的打勾，选了别的就换过去 ---------- */
+if (process.env.ONLY === 'lang') {
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const snap = async (l, name) => { await page.screenshot({ path: `${ROOT}logs/ui-${l}-${name}.png` }); };
+  for (const l of ['es', 'pt']) {
+    await page.evaluate((l) => localStorage.setItem('tg.lang.v1', l), l); await page.reload(); await sleep(3000);
+    ok(await page.evaluate(() => document.documentElement.lang) === l, `${l}：界面换过来了（html lang）`);
+    await snap(l, '1-home');
+    await key(37, 4); await sleep(400); await snap(l, '2-rail');
+    await key(40, 30); await sleep(200);
+    ok(/Language/.test(await txt('#rail-list .focus') || await txt('#rail-list') || ''), `${l}：来源栏最下面是语言那项：${await txt('#rail-list .focus')}`);
+    await key(13); await sleep(500); await snap(l, '3-lang');
+    const lrows = await page.evaluate(() => [...document.querySelectorAll('#lang-list .ai')].map(e => e.textContent));
+    ok(lrows.join('|') === ['中文', 'English', 'Español', 'Português'].map((x, i) => (['zh', 'en', 'es', 'pt'][i] === l ? '✓' : '') + x).join('|'), `${l}：语言菜单 ${lrows.join(' / ')}`);
+    await key(10009); await sleep(300);
+    await key(37, 4); await key(40, 30); await key(38); await key(13); await sleep(600); await snap(l, '4-opts');
+    await key(10009); await sleep(300);
+    await key(37, 4); await key(40, 30); await key(38, 2); await key(13); await sleep(600); await snap(l, '5-acct');
+    await key(10009); await sleep(300);
+    await search('手动换'); await key(13); await sleep(3500);
+    await hold(13, 900); await sleep(300); await snap(l, '6-menu');
+    await key(10009); await sleep(200); await key(10009); await sleep(800);
+    await page.evaluate(() => { localStorage.setItem('stub.logged', '[]'); localStorage.setItem('stub.noscan', '1'); }); await page.reload(); await sleep(1500); await snap(l, '7-login');
+    await page.evaluate(() => { localStorage.removeItem('stub.logged'); localStorage.removeItem('stub.noscan'); });
+  }
+  /* 语言菜单里选一种：存下、重新加载就是它 */
+  await page.reload(); await sleep(2500);
+  await key(37, 4); await key(40, 30); await key(13); await sleep(400); await key(38, 3); await key(13); await sleep(2500);
+  ok(await page.evaluate(() => I18n.lang + '/' + localStorage.getItem('tg.lang.v1')) === 'zh/zh', '在葡语界面的语言菜单里选「中文」→ ' + await page.evaluate(() => I18n.lang));
+}
+/* ---------- 备选清晰度（ONLY=alt 才跑）：原画放不了自动改放、记下来；菜单里手动换、记下来；记下的下次直接放 ---------- */
+if (process.env.ONLY === 'alt') {
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  await search('原画放不了'); await key(13); await sleep(1200);
+  const toastAt = await txt('#toast');
+  await sleep(3500);
+  const t1 = await vt(), r1 = await ring();
+  ok(t1 > 0.5 && !(await page.evaluate(() => document.getElementById('perr').style.display === 'block')), `原画放不了 → 改放的在走（t=${t1.toFixed(1)}，提示「${toastAt}」）`);
+  ok(/原画放不了（codec），改放 Telegram 转好的 640x360 h264/.test(r1) && /放成了：这部片子以后直接放它/.test(r1), '日志：自动改放、记下来');
+  ok(!/Diag|出事/.test(r1.split('\n').filter(l => /放不了：/.test(l)).join('')) && !/ app: 放不了：/.test(r1), '没报「放不了」');
+  await hold(13, 900); await sleep(300);
+  const rows = await menuRows();
+  ok(rows.some(r => /^# (清晰度|Quality|Calidad|Qualidade)/.test(r)) && rows.some(r => /640x360 · H\.264/.test(r) && /✓/.test(r)), '菜单里有「清晰度」、改放的那档打勾：\n    ' + rows.join('\n    '));
+  await shot('50-alt-menu');
+  await key(10009); await key(10009); await sleep(800);
+  await key(10009); await sleep(500);
+  await search('原画放不了'); await key(13); await sleep(4000);
+  const r2 = (await ring()).split('\n').filter(l => / app: 播放「/.test(l)).pop() || '';
+  ok(/放的是 Telegram 转好的 640x360 h264.*（记下的/.test(r2) && (await vt()) > 0.5, '再放一次直接放记下的那档：' + r2.replace(/^.* app: /, '').slice(0, 160));
+  await key(10009); await sleep(800);
+  await search('手动换'); await key(13); await sleep(3500);
+  await hold(13, 900); await sleep(300);
+  await goto(r => /320x180/.test(r)); await key(13); await sleep(3500);
+  const r3 = await ring(), t3 = await vt();
+  ok(/换清晰度：320x180 h264/.test(r3) && /换清晰度重开「/.test(r3) && t3 > 2, `菜单里换到 320x180：重开、接着放（t=${t3.toFixed(1)}）`);
+  await hold(13, 900); await sleep(300);
+  ok((await menuRows()).some(r => /320x180/.test(r) && /✓/.test(r)), '换完菜单里 320x180 打勾');
+  await key(10009); await key(10009); await sleep(800);
+}
+/* ---------- 来源栏的刷新只问有新消息的会话（ONLY=scan 才跑）：第一圈全问；再来一圈一个都不问；一个会话来了新消息只问它；
+ * 一天前问过的照问（删了消息数目会变） ---------- */
+if (process.env.ONLY === 'scan') {
+  const ring = () => page.evaluate(() => Diag._test.ring().filter(l => / app: 来源：/.test(l)).pop() || '');
+  const round = async () => { await page.evaluate(() => { window.__vc = 0; document.dispatchEvent(new Event('visibilitychange')); }); await sleep(2500);
+    return { asked: await page.evaluate(() => window.__vc), line: (await ring()).replace(/^.* app: /, '') }; };
+  await sleep(2000);
+  const first = (await ring()).replace(/^.* app: /, '');
+  const r2 = await round();
+  await page.evaluate(() => localStorage.setItem('stub.tops', JSON.stringify({ 1: 2 })));
+  const r3 = await round();
+  await page.evaluate(() => { const k = Object.keys(localStorage).find(k => /tg\.srcCount\.v1/.test(k)); const c = JSON.parse(localStorage.getItem(k));
+    c[2].at -= 25 * 3600000; localStorage.setItem(k, JSON.stringify(c)); });
+  await page.reload(); await sleep(3500);
+  const r4 = (await ring()).replace(/^.* app: /, '');
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  ok(/问了 6 个/.test(first), '第一圈全问（进不去的那个不算「问了」）：' + first);
+  ok(r2.asked === 0 && /问了 0 个、7 个没新消息没问/.test(r2.line), '再来一圈一个都不问（问了 ' + r2.asked + ' 次）：' + r2.line);
+  ok(r3.asked === 1 && /问了 1 个、6 个没新消息没问/.test(r3.line), '「视频分享群」有新消息，只问它（' + r3.asked + ' 次）：' + r3.line);
+  ok(/问了 1 个、6 个没新消息没问/.test(r4), '一天前问过的那个照问：' + r4);
+  await page.evaluate(() => localStorage.removeItem('stub.tops'));
 }
 await browser.close();

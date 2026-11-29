@@ -104,6 +104,9 @@ var Player = (function () {
 
         var lastPhase = "";
         function knownErr(msg) { var e = new Error(msg); e.known = true; return e; }
+        /* 视频轨这台电视放不了（编码不认、加密、压缩过）：cause = "codec"，app.js 拿它决定要不要改放 Telegram 转好的清晰度
+         * （屏幕上的话已经翻译过，app 不能靠字面判断） */
+        function codecErr(msg) { var e = knownErr(msg); e.cause = "codec"; return e; }
         /* 整份已经在内存里的文件（分段 MP4），和 TG.source 一样的接口；照样听 throttle（不然一下子全塞进各路的窗口） */
         var FRAG_MAX = 64 * 1048576;
         function memSource(buf) {
@@ -121,18 +124,14 @@ var Player = (function () {
                 }
             };
         }
-        /* MPEG-TS：每 188 字节一包、包头是 0x47；M2TS（蓝光）每包前面多 4 字节时间戳，192 字节一包。回包长，不是 TS 回 0 */
-        function tsPacket(a) {
-            if (a.length > 188 * 2 && a[0] === 0x47 && a[188] === 0x47 && a[376] === 0x47) { return 188; }
-            if (a.length > 4 + 192 && a[4] === 0x47 && a[196] === 0x47) { return 192; }
-            return 0;
-        }
         function hexHead(a) { var s = ""; for (var i = 0; i < a.length; i++) { s += (a[i] < 16 ? "0" : "") + a[i].toString(16) + (i % 4 === 3 ? " " : ""); } return s.trim(); }
-        /* known：出错的原因是知道的（电视的限制），屏幕上说清楚就好，不当出事上传 */
-        function state(phase, msg, known) {
+        /* known：出错的原因是知道的（电视的限制），屏幕上说清楚就好，不当出事上传。
+         * cause（出错时，跟界面语言无关）："codec" 视频编码这台电视放不了（不认、高过 1088 的 H.264、High 10）；
+         * "decode" 出画面之前解码器出错（code=3 / 4）。app.js 碰到这两种会试 Telegram 转好的 H.264 */
+        function state(phase, msg, known, cause) {
             if (phase === lastPhase && !msg) { return; }
             lastPhase = phase;
-            if (onState) { try { onState(phase, msg, known); } catch (e) {} }
+            if (onState) { try { onState(phase, msg, known, cause); } catch (e) {} }
         }
 
         /* 高过 1088 的 H.264：Tizen 5.5 / 6.0 的硬件解码器解不了（2026-10-27 诊断日志：四台电视高于 1088 的十四次全是出画面前 code=3，
@@ -226,16 +225,16 @@ var Player = (function () {
             var tall = e && e.code === 3 && !S.firstFrameMs && !tallOk() ? tallVideo(S) : null;
             if (tall) {
                 R("高 " + tall.height + " 的 H.264（" + tall.codec + "），这台电视没放成过这么高的：当成解码器的限制，不当出事");
-                state("error", tx("这台电视解不了高度超过 1080 的 H.264 视频（这部是 {0}）", tall.width + "x" + tall.height), true);
+                state("error", tx("这台电视解不了高度超过 1080 的 H.264 视频（这部是 {0}）", tall.width + "x" + tall.height), true, "codec");
                 return;
             }
             var high = e && (e.code === 3 || e.code === 4) && !S.firstFrameMs ? highH264(S) : null;
             if (high) {
                 R(high.name + " 档的 H.264（" + high.tr.codec + "）出画面前解码出错：当成电视的限制，不当出事");
-                state("error", tx("这台电视解不了 {0} 档的 H.264 视频", high.name), true);
+                state("error", tx("这台电视解不了 {0} 档的 H.264 视频", high.name), true, "codec");
                 return;
             }
-            state("error", msg);
+            state("error", msg, false, e && (e.code === 3 || e.code === 4) && !S.firstFrameMs ? "decode" : undefined);
         }
 
         /* SourceBuffer 的 buffered：媒体元素出错之后 MediaSource 被关、SourceBuffer 被摘掉，再读就抛 InvalidStateError（11-15、11-24 两台电视，
@@ -521,12 +520,13 @@ var Player = (function () {
                         if (h.type === "moof") { reject(knownErr(tx("分段 MP4 的 moov 不在开头，还不支持"))); return false; }
                         /* 开头就不像盒子（AVI 的 RIFF、TS 的 0x47…）：别顺着乱七八糟的「大小」一路跳到文件尾 */
                         if (pos === 0 && (h.size < 8 || h.size > sess.source.size || !/^[\x20-\x7e]{4}$/.test(h.type))) {
-                            /* MPEG-TS（标着 video/mp4、.mp4 发上来的，11-16…25 五份上传，357 MB–1.5 GB，开头都是 47401110…）：说清楚、不当出事。
-                             * 要放得把 TS 转成 fMP4（hls.js 里有转封装，可它要的是 HLS 的分段和时长表，这种几百 MB 的整个文件没有），没做 */
-                            var ts = tsPacket(win.read(0, Math.min(400, win.endOff)));
+                            /* MPEG-TS（标着 video/mp4、.mp4 发上来的，11 月 50 台电视里 7 台，357 MB–1.5 GB，开头都是 47401110…）：
+                             * 11-29 起交给 ts.js，和 MKV 走同一条路（以前说「这个应用放不了这种格式」） */
+                            var ts = typeof Ts !== "undefined" && win.has(0, 400) ? Ts.sniff(win.read(0, 400)) : null;
                             if (ts) {
-                                R("MPEG-TS（" + ts + " 字节一包）不是 MP4，开头 16 字节 " + hexHead(win.read(0, Math.min(16, win.endOff))) + "：说清楚，不当出事");
-                                reject(knownErr(tx("这个文件其实是 MPEG-TS 格式（不是真的 MP4），这个应用放不了这种格式")));
+                                R("MPEG-TS（" + ts.pkt + " 字节一包），标着 MP4：交给 ts.js");
+                                main.onChunk = function () { return false; };
+                                resolve({ tsSniffed: true });
                                 return false;
                             }
                             /* 11-04…13 六份上传只有这一句，是 AVI、TS 还是别的看不出来：把文件开头记下来（魔数，不是内容） */
@@ -566,17 +566,19 @@ var Player = (function () {
                 sess.ms.addEventListener("sourceopen", function () {
                     /* 缓存里有这部片的 moov（opts.moov = {start, bytes}）/ MKV 的头（{mkv}）就不用再下 —— 长片的 moov 有好几 MB，
                      * 电视上要 2.5–4 秒（2026-10-01 实测）。新取到的交给 opts.onMoov 存起来。 */
-                    var cm = opts.moov, got = cm && cm.mkv ? Promise.resolve({ mkv: cm.mkv, cached: true }) :
+                    var cm = opts.moov, got = cm && cm.mkv ? Promise.resolve({ mkv: cm.mkv, cached: true }) : cm && cm.ts ? Promise.resolve({ ts: cm.ts, cached: true }) :
                         cm ? Promise.resolve({ start: cm.start, bytes: cm.bytes, atHead: false, cached: true }) : findMoov(sess);
                     got.then(async function (m) {
                         if (S !== sess) { return; }
                         var tm = performance.now();
-                        if (m.mkv || m.mkvSniffed) {
-                            var info = m.mkv || await Mkv.readHead(headReader(sess), source.size);
+                        if (m.mkv || m.mkvSniffed || m.ts || m.tsSniffed) {
+                            /* MKV 和 MPEG-TS（ts.js）一条路：读头、拆帧交给各自的模块，其余（拼段、跳转、按码率猜位置）一样 */
+                            var isTs = !!(m.ts || m.tsSniffed);
+                            var info = m.mkv || m.ts || await (isTs ? Ts : Mkv).readHead(headReader(sess), source.size);
                             if (S !== sess) { return; }
                             stopLane(sess.lanes[0]);
                             sess.moovMs = Math.round(performance.now() - sess.t0);
-                            if (!m.cached && opts.onMoov) { try { opts.onMoov({ mkv: info }); } catch (e) {} }
+                            if (!m.cached && opts.onMoov) { try { opts.onMoov(isTs ? { ts: info } : { mkv: info }); } catch (e) {} }
                             setupMkv(sess, info, Math.round(performance.now() - tm), !!m.cached, opts);
                         } else {
                             var frag = Mp4.isFragmented(m.bytes);
@@ -605,7 +607,7 @@ var Player = (function () {
                     }).catch(function (e) {
                         if (S !== sess) { return; }
                         R("打不开：" + errStr(e) + (e && e.known ? "（电视或格式的限制，不当出事）" : ""));
-                        state("error", errStr(e), !!(e && e.known));
+                        state("error", errStr(e), !!(e && e.known), e && e.cause);
                         reject(e);
                     });
                 }, { once: true });
@@ -639,7 +641,7 @@ var Player = (function () {
                 var ok = !tr.unsupported && MediaSource.isTypeSupported(tr.mime);
                 if (tr.kind === "video" && !v) { if (ok) { v = tr; } else { notes.push(tr.unsupported ? tx(tr.unsupported) : tx("视频 {0} 放不了", tr.codec)); } }
             });
-            if (!v) { throw knownErr(notes.join(tx("；")) || tx("没有视频轨")); }
+            if (!v) { throw notes.length ? codecErr(notes.join(tx("；"))) : knownErr(tx("没有视频轨")); }
             /* 音轨：tkhd 里 enabled 的那条是默认（多音轨的 MP4 只开一条） */
             sess.audios = mv.tracks.filter(function (tr) { return tr.kind === "audio"; }).map(function (tr) {
                 var ok = !tr.unsupported && audioOk(tr);
@@ -778,14 +780,15 @@ var Player = (function () {
 
         function setupMkv(sess, info, ms, cached, opts) {
             var v = null, notes = [], startAt = opts.startAt || 0;
-            sess.fmt = "mkv";
+            sess.fmt = "mkv";                     // 拆帧那条路（MKV 和 MPEG-TS 都是）
+            sess.Dmx = info.fmt === "ts" ? Ts : Mkv;
             sess.info = info;
             sess.duration = info.duration;
             info.tracks.forEach(function (t) {
                 if (t.kind !== "video" || v) { return; }
                 if (!t.unsupported && MediaSource.isTypeSupported(t.mime)) { v = t; } else { notes.push(t.unsupported ? tx(t.unsupported) : tx("视频 {0} 放不了", t.codec || t.codecId)); }
             });
-            if (!v) { throw knownErr(notes.join(tx("；")) || tx("没有视频轨")); }
+            if (!v) { throw notes.length ? codecErr(notes.join(tx("；"))) : knownErr(tx("没有视频轨")); }
             sess.audios = info.tracks.filter(function (t) { return t.kind === "audio"; }).map(function (t) {
                 var ok = !t.unsupported && !!t.mime && audioOk(t);
                 return { key: "a:" + t.num, mk: t, lang: t.lang, name: t.name, codec: t.codec || t.codecId, channels: t.channels, ok: ok,
@@ -804,16 +807,16 @@ var Player = (function () {
                 A.inited = !!a.stsd;
                 if (A.inited) { A.q.push({ buf: Mp4.initSegment(A.tr, AID), init: true }); pumpSb(A); }
             }
-            sess.dmx = Mkv.demuxer(info, { video: v.num, audio: a ? a.num : 0, subs: sess.subsInfo.map(function (t) { return t.num; }) });
+            sess.dmx = sess.Dmx.demuxer(info, { video: v.num, audio: a ? a.num : 0, subs: sess.subsInfo.map(function (t) { return t.num; }) });
             /* 认出 MKV 时主路已经下了开头一块（readHead 也是从它读的）：从头放的话第一个 Cluster 多半就在里面，留着接着用，省一次请求 */
             var head = sess.lanes[0].win;
             sess.lanes[0] = newLane("主", sess.tracks.slice());
             sess.lanes[0].win = head;
             sess.moovDone = sess.ready = true;
-            R("MKV 头" + (cached ? "（缓存）" : "") + " " + sess.moovMs + "ms 到手（读头和 Cues " + ms + "ms" + (info.reads ? "，" + info.reads + " 次请求" : "") + "）：" + v.codec + " " + v.width + "x" + v.height + " / " +
+            R((info.fmt === "ts" ? "MPEG-TS 头" : "MKV 头") + (cached ? "（缓存）" : "") + " " + sess.moovMs + "ms 到手（读头" + (info.fmt === "ts" ? "和尾" : "和 Cues") + " " + ms + "ms" + (info.reads ? "，" + info.reads + " 次请求" : "") + "）：" + v.codec + " " + v.width + "x" + v.height + " / " +
               (a ? a.codec + " " + a.channels + "ch " + a.rate + "Hz" : "无音频") + (sess.audios.length > 1 ? "（" + sess.audios.length + " 条音轨，用 " + sess.audioKey + "）" : "") +
               (sess.subsInfo.length ? "，字幕轨 " + sess.subsInfo.map(function (t) { return t.codecId + (t.lang ? "/" + t.lang : ""); }).join(" ") : "") +
-              "，" + Math.round(info.duration / 60) + " 分，Cues " + (info.cues ? info.cues.t.length + " 个" : "没有") + levelNote(v) +
+              "，" + Math.round(info.duration / 60) + " 分" + (info.fmt === "ts" ? "（" + info.pkt + " 字节一包，跳转按码率猜）" : "，Cues " + (info.cues ? info.cues.t.length + " 个" : "没有")) + levelNote(v) +
               (notes.length ? " | " + notes.join("；") : ""));
             if (notes.length) { state("note", notes.join(tx("；"))); }
             if (startAt > 1) { repositionMkv(sess, cueOrGuess(sess, startAt, 0), "续播", opts.exact ? startAt : 0); }
@@ -821,8 +824,8 @@ var Player = (function () {
         }
 
         function cueOrGuess(sess, sec, dir) {
-            var info = sess.info, c = dir ? Mkv.cueNear(info, sec, dir, video.currentTime) : Mkv.cueAt(info, sec);
-            return c || { t: sec, pos: Mkv.guessOffset(info, sec, sess.source.size), resync: true };
+            var info = sess.info, D = sess.Dmx, c = dir ? D.cueNear(info, sec, dir, video.currentTime) : D.cueAt(info, sec);
+            return c || { t: sec, pos: D.guessOffset(info, sec, sess.source.size), resync: true };
         }
 
         function repositionMkv(sess, c, why, exact) {
@@ -923,7 +926,7 @@ var Player = (function () {
                     clearInterval(tick);
                     if (late) { R("出画面检测晚了：播放头已经在 " + ct.toFixed(1) + "（起点 " + base.toFixed(1) + "），这段时间主线程被占着"); }
                     sess.firstFrameMs = Math.round(performance.now() - sess.t0);
-                    R("到画面 " + sess.firstFrameMs + "ms（第一块 " + sess.firstChunkMs + "ms，" + (sess.fmt === "mkv" ? "MKV 头" : "moov") + " 到手 " + sess.moovMs + "ms，取了 " + mb(sess.bytes) + "）" +
+                    R("到画面 " + sess.firstFrameMs + "ms（第一块 " + sess.firstChunkMs + "ms，" + (sess.fmt !== "mkv" ? "moov" : sess.info && sess.info.fmt === "ts" ? "MPEG-TS 头" : "MKV 头") + " 到手 " + sess.moovMs + "ms，取了 " + mb(sess.bytes) + "）" +
                       video.videoWidth + "x" + video.videoHeight);
                     sess.seekAt = null;
                     state("playing");
@@ -1142,6 +1145,8 @@ var Player = (function () {
             };
         };
         /* 每个 SourceBuffer 的缓冲区间（音视频分开看，video.buffered 是交集） */
+        /* 这台电视放成过高过 1088 的 H.264（app.js 挑备选清晰度时用：没放成过的只挑不高过 1088 的） */
+        api.tallOk = tallOk;
         api.debug = function () {
             return S ? S.tracks.map(function (T) {
                 var b = sbBuffered(T), s = [];

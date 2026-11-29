@@ -36,6 +36,12 @@ var Cover = (function () {
         var cached = await Store.getMoov(item.fileKey);
         if (cached) { return cached; }
         var head = await readRange(src, 0, Math.min(src.size, 64 * 1024));
+        /* MPEG-TS（标着 MP4 发上来的那种，ts.js）：头和时长存进同一个缓存，播放也用得上 */
+        if (typeof Ts !== "undefined" && Ts.sniff(head)) {
+            var ti = await Ts.readHead(function (off, len) { return readRange(src, off, Math.min(len, src.size - off)); }, src.size);
+            Store.putMoov(item.fileKey, { ts: ti });
+            return { ts: ti };
+        }
         /* MKV：头和 Cues 交给 mkv.js（存进同一个缓存，播放也用得上） */
         if (typeof Mkv !== "undefined" && Mkv.sniff(head)) {
             var info = await Mkv.readHead(function (off, len) { return readRange(src, off, Math.min(len, src.size - off)); }, src.size);
@@ -120,7 +126,11 @@ var Cover = (function () {
         if (!window.VideoDecoder) { throw new Error("这台电视没有 WebCodecs"); }
         var t0 = performance.now(), src = TG.source(item);
         var mv = await moovOf(item, src), movie, v;
-        if (mv.mkv) {
+        if (mv.ts) {
+            movie = { duration: mv.ts.duration };
+            v = mv.ts.tracks.filter(function (t) { return t.kind === "video" && !t.unsupported; })[0];
+            if (!v) { throw new Error("没有能解的视频轨"); }
+        } else if (mv.mkv) {
             movie = { duration: mv.mkv.duration };
             v = mv.mkv.tracks.filter(function (t) { return t.kind === "video" && !t.unsupported; })[0];
             if (!v || !mv.mkv.cues) { throw new Error(v ? "MKV 没有 Cues，找不到关键帧" : "没有能解的视频轨"); }
@@ -137,7 +147,11 @@ var Cover = (function () {
         var fracs = [0.12, 0.3, 0.5];
         for (var i = 0; i < fracs.length; i++) {
             var tr0 = performance.now(), bytes, at;
-            if (mv.mkv) {
+            if (mv.ts) {
+                var kt = await Ts.keyframeAt(function (off, len) { check(); return readRange(src, off, Math.min(len, src.size - off)); }, mv.ts, movie.duration * fracs[i]);
+                bytes = kt.data;
+                at = kt.pts;
+            } else if (mv.mkv) {
                 var kf = await Mkv.keyframeAt(function (off, len) { check(); return readRange(src, off, Math.min(len, src.size - off)); }, mv.mkv, movie.duration * fracs[i]);
                 bytes = kf.data;
                 at = kf.pts;

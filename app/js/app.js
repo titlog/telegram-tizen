@@ -9,7 +9,7 @@
     var video = $("v");
     var COLS = 3, CARD_W = 576, CARD_H = 450, GAP_X = 36, PITCH_Y = 470, LEFT = 60, TOP = 12, VIEW_H = 1030, SRC_H = 72;
     /* TOP：选中卡片的描边比卡片多出 5px，第一排贴着网格区域上沿时被 overflow:hidden 切掉（用户 2026-10-01 拍照指出） */   // 三列、占满全宽（来源栏收起来，用户 2026-10-01）
-    var S = {
+    var S = { playGen: 0, alt: null, altAuto: false, shown: false, startAt: 0,
         screen: "boot", zone: "grid",
         sources: [], railFocus: 0,
         src: null, items: [], next: undefined, total: 0, loading: false, gen: 0, focus: 0,
@@ -226,16 +226,26 @@
             renderRail();
         }
         refresh();
-        var t0 = performance.now(), probed = 0, withVideo = 0, i = 0;
+        var t0 = performance.now(), probed = 0, same = 0, withVideo = 0, i = 0;
         /* 一个一个问、中间歇一下：一个会话三次搜索，原来两路并行，39 个会话不到 5 秒问了一百多次，接着点开的来源就全是
-         * FLOOD_WAIT（11-13 一台电视）。这一圈是后台的事，慢一点只是来源栏晚一点长全；每 5 分钟还要再来一圈 */
+         * FLOOD_WAIT（11-13 一台电视）。这一圈是后台的事，慢一点只是来源栏晚一点长全；每 5 分钟还要再来一圈。
+         * 会话里最后一条消息没变、一天之内问过的不再问：数目不会变（删了消息的会少，所以过一天还是问一次）。以前每一圈 40 个会话
+         * 全问一遍，11 月的诊断日志里 602 圈平均 13 秒、最长 149 秒，四台电视打开来源时被 FLOOD_WAIT */
         async function worker() {
             while (i < list.length) {
-                var s = list[i++];
+                var s = list[i++], c = Store.srcCount(s.id);
+                if (c && s.top && c.top === s.top && Date.now() - c.at < 86400000) {
+                    same++;
+                    if (c.n > 0) {
+                        withVideo++;
+                        if (openFirst && !S.src) { openSource(s); }
+                    }
+                    continue;
+                }
                 if (probed) { await new Promise(function (r) { setTimeout(r, 300); }); }
                 try {
                     var n = await TG.videoCount(s.id);
-                    Store.setSrcCount(s.id, n);
+                    Store.setSrcCount(s.id, n, s.top);
                     probed++;
                     if (n > 0) {
                         withVideo++;
@@ -244,7 +254,7 @@
                     refresh();
                 } catch (e) {
                     /* 退出了、改成私有的：以前只是跳过，存着的旧计数 n>0 一直把它留在来源栏里，点一次失败一次 */
-                    if (TG.noAccess(e)) { Store.setSrcCount(s.id, 0); refresh(); }
+                    if (TG.noAccess(e)) { Store.setSrcCount(s.id, 0, s.top); refresh(); }
                 }
             }
         }
@@ -252,7 +262,7 @@
         await refreshWebSources(list);
         S.srcLoading = false;
         var after = S.sources.map(function (s) { return s.id; }).join(",");
-        R("来源：" + list.length + " 个会话里 " + withVideo + " 个有视频（会话列表 " + listMs + "ms，问了 " + probed + " 个，" + Math.round(performance.now() - t0) + "ms）" +
+        R("来源：" + list.length + " 个会话里 " + withVideo + " 个有视频（会话列表 " + listMs + "ms，问了 " + probed + " 个" + (same ? "、" + same + " 个没新消息没问" : "") + "，" + Math.round(performance.now() - t0) + "ms）" +
           (before && before !== after ? "，列表变了" : ""));
         if (openFirst && !S.src) {
             $("src-sub").textContent = "";
@@ -377,14 +387,16 @@
 
     var KIND = { self: "", group: T("群"), channel: T("频道"), user: T("私聊"), web: T("网页") };
 
-    /* 来源栏最上面是「搜索」，最下面是「退出登录」、换界面语言。换语言那一项用要换成的那种语言写（看不懂当前语言的人也认得出） */
+    /* 来源栏最上面是「搜索」，最下面是「退出登录」、换界面语言。换语言那一项总带着英文的「Language」（看不懂当前语言的人也认得出），
+     * 按下去是四种语言的菜单，每种用它自己写（openLang） */
+    var LANG_ITEM = { zh: "语言 · Language", en: "Language", es: "Idioma · Language", pt: "Idioma · Language" };
     function railItems() {
         var sx = { id: "__search", title: S.src && S.src.kind === "search" ? T("搜索：{0}", S.src.query) : T("搜索"), kind: "" };
         var hx = { id: "__history", title: T("播放记录"), kind: "history" };
         var a = Accounts.active();
         return [sx, hx].concat(S.sources, [{ id: "__acct", title: a.name ? T("账号：{0}", a.name) : T("账号"), kind: "" },
                                        { id: "__opts", title: T("设置"), kind: "" },
-                                       { id: "__lang", title: I18n.lang === "en" ? "中文界面" : "English", kind: "" }]);
+                                       { id: "__lang", title: LANG_ITEM[I18n.lang] || "Language", kind: "" }]);
     }
 
     function renderRail() {
@@ -715,6 +727,36 @@
         else { return; }
         drawAcct();
     }
+    /* 界面语言：四种，每种用它自己写，当前的打勾。选了别的就存下、重新加载 */
+    S.langPick = { focus: 0 };
+    function openLang() {
+        S.screen = "lang";
+        S.langPick.focus = Math.max(0, I18n.LANGS.indexOf(I18n.lang));
+        drawLang();
+        $("lang").classList.add("on");
+    }
+    function drawLang() {
+        $("lang-list").innerHTML = I18n.LANGS.map(function (l, i) {
+            return "<div class='ai" + (i === S.langPick.focus ? " focus" : "") + "'><span class='ck'>" + (l === I18n.lang ? "✓" : "") + "</span>" + esc(I18n.NAMES[l]) + "</div>";
+        }).join("");
+    }
+    function closeLang() { $("lang").classList.remove("on"); S.screen = "home"; }
+    function langKey(k) {
+        if (k === 10009) { closeLang(); return; }
+        if (k === 38) { S.langPick.focus = Math.max(0, S.langPick.focus - 1); }
+        else if (k === 40) { S.langPick.focus = Math.min(I18n.LANGS.length - 1, S.langPick.focus + 1); }
+        else if (k === 13) {
+            var to = I18n.LANGS[S.langPick.focus];
+            if (to === I18n.lang) { closeLang(); return; }
+            R("界面语言 " + I18n.lang + " → " + to);
+            I18n.set(to);
+            location.reload();
+            return;
+        }
+        else { return; }
+        drawLang();
+    }
+
     /* 切换 / 添加都是记下新的当前账号、重新加载页面（用它的库起后台线程） */
     function switchAcct(a) {
         if (a.id === Accounts.active().id) { closeAcct(); return; }
@@ -1143,14 +1185,60 @@
     var player = mse;      // 当前在用的那个：Telegram 的文件 → mse，网页链接 → webPlayer
     var saveTimer = 0, ovTick = 0, subTimer = 0;
 
-    function onPlayerState(phase, msg, known) {
+    function onPlayerState(phase, msg, known, cause) {
         if (S.screen !== "player") { return; }
         if (phase === "loading") { spin(true, T("正在打开…")); }
         else if (phase === "buffering") { spin(true, T("缓冲中…")); }
         else if (phase === "playing") { spin(false); }
         else if (phase === "note") { toast(msg, 5000); }
         else if (phase === "ended") { onEnded(); }
-        else if (phase === "error") { showError(msg, known); }
+        else if (phase === "error") { if (!tryAlt(cause)) { showError(msg, known); } }
+    }
+
+    /* ---------- Telegram 转好的清晰度（tg.js 的 altsOf）----------
+     * 原画这台电视放不了（cause：编码不认、高过 1088 的 H.264、High 10 → "codec"；出画面之前解码出错 → "decode"）、这次还没出过画面、
+     * 片子有 Telegram 另外转好的 H.264：自动改放它，只换一次（改放的也不行就照常报错）；出画面了就记下来，这部片子以后直接放它。
+     * 11 月的诊断日志：433 次播放 147 次带 H.264 的备选，14 次解码放不了的里 6 次有。长按确认的菜单里「清晰度」也能自己选
+     * （网速慢的选小一档）。只要 H.264：AV1 那几档电视多半解不了 */
+    function h264Alts(it) {
+        return (it && it.kind !== "web" && it.alts || []).filter(function (a) { return /^(h264|avc)/i.test(a.codec); })
+            .sort(function (x, y) { return y.w * y.h - x.w * x.h; });
+    }
+    function altName(a) { return a.w + "x" + a.h + " " + a.codec + " " + fmtSize(a.size); }
+    /* 自动改放挑哪档：最大的；这台电视没放成过高过 1088 的 H.264（Tizen 5.5 / 6.0 解不了）就只挑不高过 1088 的 */
+    function bestAlt(it) {
+        var list = h264Alts(it);
+        if (!mse.tallOk()) { list = list.filter(function (a) { return a.h <= 1088; }); }
+        return list[0] || null;
+    }
+    function prefAlt(it) {
+        var id = Store.getPrefs(it.fileKey).alt;
+        return id ? h264Alts(it).filter(function (a) { return a.id === id; })[0] || null : null;
+    }
+    function tryAlt(cause) {
+        var it = S.playing;
+        if (!it || it.kind === "web" || S.alt || S.shown || (cause !== "codec" && cause !== "decode")) { return false; }
+        var a = bestAlt(it);
+        if (!a) {
+            if ((it.alts || []).length) { R("原画放不了（" + cause + "），备选里没有挑得上的：" + it.alts.map(altName).join(" / ")); }
+            return false;
+        }
+        S.playGen++;          // 原画那次的 open() 后面再 reject，别让它把错误又报出来
+        S.altAuto = true;
+        R("原画放不了（" + cause + "），改放 Telegram 转好的 " + altName(a));
+        toast(T("这台电视放不了原画，改放 Telegram 转好的 {0}", a.w + "x" + a.h), 5000);
+        play(it, { reopen: true, startAt: S.startAt || 0, alt: a });
+        return true;
+    }
+    /* 菜单里换清晰度：在当前位置重开（和换音轨一样），记下这部片子的选择（"" = 原画） */
+    function switchAlt(a) {
+        var it = S.playing, t = video.currentTime;
+        if (!it || (a ? S.alt && S.alt.id === a.id : !S.alt)) { return; }
+        Store.setPrefs(it.fileKey, { alt: a ? a.id : "" });
+        S.altAuto = false;
+        saveProgress();
+        R("换清晰度：" + (a ? altName(a) : "原画"));
+        play(it, { reopen: true, startAt: t, alt: a });
     }
 
     function spin(on, text) { $("spin").classList.toggle("on", !!on); $("spin-text").textContent = text || ""; }
@@ -1174,30 +1262,37 @@
         $("ov-title").textContent = it.title;
         if (!again) { resetSubs(it); }
         showOverlay();
-        spin(true, again ? T("换音轨…") : T("正在打开…"));
+        spin(true, again ? (opts.alt !== undefined ? T("换清晰度…") : T("换音轨…")) : T("正在打开…"));
         var p = Store.getProgress(it.fileKey);
         var startAt = again ? opts.startAt : p && !p.done && p.t > 20 ? p.t : 0;
+        S.startAt = startAt;
+        /* 放哪一档：这次指定的（菜单、自动改放）→ 换音轨重开的照旧 → 新放的用这部片子记下的（没记就是原画） */
+        if (opts.alt !== undefined) { S.alt = opts.alt; }
+        else if (!again) { S.alt = it.kind === "web" ? null : prefAlt(it); S.altAuto = false; }
         await Cover.cancel();
         if (!again) { findSubFiles(it); }
         if (it.kind === "web") { playWeb(it, startAt); return; }
-        openMse(it, TG.source(it), startAt, opts, again);
+        openMse(it, TG.source(it, S.alt || undefined), startAt, opts, again);
     }
 
     /* 播放引擎（player.js）：Telegram 的片子，和网页链接里的 MP4（web.js 的 httpSource）。网页的 moov 缓存按地址 + 大小记：
      * 同一个页面换了片子文件，大小多半跟着变，不会套上旧的 moov */
     async function openMse(it, src, startAt, opts, again) {
         player = mse;
-        var web = it.kind === "web", mkey = web ? it.fileKey + "|" + src.size : it.fileKey;
+        var web = it.kind === "web", alt = !web && S.alt, gen = ++S.playGen;
+        S.shown = false;
+        var mkey = web ? it.fileKey + "|" + src.size : it.fileKey + (alt ? "|alt:" + alt.id : "");
         var moov = await Store.getMoov(mkey);
-        if (S.playing !== it) { return; }
+        if (S.playing !== it || S.playGen !== gen) { return; }
         var pref = Store.getPrefs(it.fileKey);
         if (!web) {
             /* 类型和扩展名照写（不是隐私）：「不认识的文件格式」那几份上传分不出是 AVI 还是 TS，就差这个 */
             var ext = (/\.([a-z0-9]{2,4})$/i.exec(it.fileName || "") || [])[1], kind = [it.mime || "", ext ? "." + ext : ""].filter(Boolean).join(" ");
-            R((again ? "换音轨重开「" : "播放「") + Diag.priv(it.title) + "」" + fmtSize(it.size) + " " + fmtTime(it.duration) + (it.asFile ? "（文件 " + Diag.priv(it.fileName || it.mime) + "）" : "") +
+            R((again ? (opts.alt !== undefined ? "换清晰度重开「" : "换音轨重开「") : "播放「") + Diag.priv(it.title) + "」" + fmtSize(it.size) + " " + fmtTime(it.duration) + (it.asFile ? "（文件 " + Diag.priv(it.fileName || it.mime) + "）" : "") +
               (kind ? "，" + kind : "") +
-              (startAt ? "，从 " + fmtTime(startAt) + (again ? "" : " 接着放") : "") + (moov ? "，" + (moov.mkv ? "MKV 头" : "moov") + "有缓存" : "") + (opts.audio || pref.audio ? "，音轨 " + (opts.audio || pref.audio) : "") +
-              (it.alts && it.alts.length ? "，备选清晰度 " + it.alts.map(function (a) { return a.w + "x" + a.h + " " + (a.codec || "?") + " " + fmtSize(a.size); }).join(" / ") : ""));
+              (startAt ? "，从 " + fmtTime(startAt) + (again ? "" : " 接着放") : "") + (moov ? "，" + (moov.mkv ? "MKV 头" : moov.ts ? "MPEG-TS 头" : "moov") + "有缓存" : "") + (opts.audio || pref.audio ? "，音轨 " + (opts.audio || pref.audio) : "") +
+              (it.alts && it.alts.length ? "，备选清晰度 " + it.alts.map(altName).join(" / ") : "") +
+              (alt ? "，放的是 Telegram 转好的 " + altName(alt) + (S.altAuto ? "（原画放不了，自动换的）" : "（记下的 / 菜单里选的）") : ""));
             if (startAt && !again) { toast(T("从 {0} 接着放", fmtTime(startAt))); }
         } else if (moov) { R("moov 有缓存"); }
         var t0 = performance.now();
@@ -1215,14 +1310,20 @@
                 if (e && (e.track.kind !== "image" || !S.subs.decided || S.subs.on === key)) { e.track.add(pts, dur, data, extra); }
             }
         }).then(function () {
-            if (S.playing !== it) { return; }
+            if (S.playing !== it || S.playGen !== gen) { return; }
+            S.shown = true;
             R("出画面 " + Math.round(performance.now() - t0) + "ms");
+            if (alt && S.altAuto) {
+                S.altAuto = false;
+                Store.setPrefs(it.fileKey, { alt: alt.id });
+                R("改放的 " + altName(alt) + " 放成了：这部片子以后直接放它");
+            }
             spin(false);
             hideOverlaySoon();
             /* 当文件发的片子，Telegram 不知道时长：记下来，网格上的卡片和续播进度条要用 */
             if (it.asFile && player.duration()) { it.duration = player.duration(); Store.setDur(it.fileKey, it.duration); }
         }).catch(function (e) {
-            if (S.playing === it) { showError(errStr(e)); }
+            if (S.playing === it && S.playGen === gen) { showError(errStr(e)); }
         });
         clearInterval(saveTimer);
         saveTimer = setInterval(saveProgress, 5000);
@@ -1370,11 +1471,18 @@
         return /^(chi|zho|zh|cmn|yue)\b/i.test(x.lang || "") || /中|国语|國語|普通话|粤|简|繁|chs|cht|chinese|mandarin|cantonese/i.test(x.name || "");
     }
     function isEn(x) { return /^(eng|en)\b/i.test(x.lang || "") || /english|英/i.test(x.name || ""); }
-    /* 「看得懂的语言」跟界面走：中文界面 = 中文，英文界面 = 英文 */
-    function isMine(x) { return I18n.lang === "en" ? isEn(x) : isZh(x); }
+    function isEs(x) { return /^(spa|es)\b/i.test(x.lang || "") || /español|espanol|spanish|castellano|latino|西班牙/i.test(x.name || ""); }
+    function isPt(x) { return /^(por|pt)\b/i.test(x.lang || "") || /portugu|brasil|brazil|葡/i.test(x.name || ""); }
+    /* 「看得懂的语言」跟界面走：中文界面 = 中文，英文界面 = 英文，西语、葡语同样 */
+    var MINE = { zh: isZh, en: isEn, es: isEs, pt: isPt };
+    function isMine(x) { return (MINE[I18n.lang] || isEn)(x); }
+    /* 群里的字幕文件：文件名里看出来的语言（tg.js 的 subLang）是不是看得懂的。中文界面照旧「不是外文就行」（简体、繁体、中英、没写的） */
+    var MINE_FILE = { zh: function (l) { return l !== "英文" && l !== "西班牙语" && l !== "葡萄牙语"; },
+                      en: function (l) { return l === "英文" || l === "中英"; },
+                      es: function (l) { return l === "西班牙语"; }, pt: function (l) { return l === "葡萄牙语"; } };
     var CODEC = { "ac-3": "杜比 AC-3", "ec-3": "杜比 E-AC-3", opus: "Opus", flac: "FLAC", "mp4a.6B": "MP3", "mp4a.69": "MP3" };
     function codecName(c) { c = String(c || ""); return CODEC[c] ? T(CODEC[c]) : /^mp4a\.40/.test(c) ? "AAC" : c.replace(/^A_/, ""); }
-    function paren(x) { return I18n.lang === "en" ? " (" + x + ")" : "（" + x + "）"; }
+    function paren(x) { return I18n.lang === "zh" ? "（" + x + "）" : " (" + x + ")"; }
     function chName(n) { return n === 1 ? T("单声道") : n === 2 ? T("立体声") : n === 6 ? "5.1" : n === 8 ? "7.1" : n ? T("{0} 声道", n) : ""; }
     function audioLabel(a, i) {
         var l = langName(a.lang), nm = a.name && a.name !== l ? a.name : "";
@@ -1421,7 +1529,7 @@
 
     /* 默认开哪个：这部片子上次选过的 → 强制字幕 → 对白不是中文时，中文字幕（片子里的优先，再看群里对得上名字的文件）→ 关。
      * 对白是中文就不自动开（国产片多半是硬字幕）。等音轨和字幕文件都知道了才定。
-     * 英文界面同样的规则换成英文：对白不是英文时开英文字幕。 */
+     * 别的界面同样的规则换成那种语言：英文界面对白不是英文时开英文字幕，西语、葡语一样。 */
     function decideSubs() {
         var ss = S.subs;
         if (!ss || ss.decided || !ss.gotTracks || !ss.gotFiles) { return; }
@@ -1434,10 +1542,10 @@
         var cur = S.tracks && S.tracks.audio.filter(function (a) { return a.current; })[0];
         if (cur && isMine(cur)) { if (emb.length || ss.files.length) { toast(T("有字幕，长按确认键可以打开"), 4000); } return; }
         var mine = emb.filter(isMine), pick = mine.filter(function (t) { return t.isDefault; })[0] || mine[0];
-        if (pick) { applySub(pick.key, I18n.lang === "en" ? "英文字幕" : "中文字幕"); return; }
+        if (pick) { applySub(pick.key, "看得懂的（" + I18n.lang + "）字幕"); return; }
         /* 字幕文件：没写语言的也算（群里发的多半就是群里人看得懂的） */
         var f = ss.files[0], fl = f && f.lang;
-        if (f && f.score >= 3 && (!fl || (I18n.lang === "en" ? fl === "英文" || fl === "中英" : fl !== "英文"))) { applySub("f:" + f.name, "名字对得上的字幕文件"); return; }
+        if (f && f.score >= 3 && (!fl || (MINE_FILE[I18n.lang] || MINE_FILE.en)(fl))) { applySub("f:" + f.name, "名字对得上的字幕文件"); return; }
         if (emb.length || ss.files.length) { toast(T("有字幕，长按确认键可以选"), 4000); }
     }
 
@@ -1722,6 +1830,15 @@
             rows.push({ h: T("字幕时间（和对白对不上时调）") });
             rows.push({ label: ss.off > 0 ? T("← 推迟 {0} 秒 →", ss.off.toFixed(1)) : ss.off < 0 ? T("← 提前 {0} 秒 →", (-ss.off).toFixed(1)) : T("← 不调 0.0 秒 →"), adjust: true });
         }
+        var alts = h264Alts(S.playing), it = S.playing;
+        if (alts.length) {
+            rows.push({ h: T("清晰度") });
+            rows.push({ label: T("原画") + (it.width && it.height ? " · " + it.width + "x" + it.height : "") + (it.size ? " · " + fmtSize(it.size) : ""),
+                        ck: !S.alt, act: function () { closeMenu(); switchAlt(null); } });
+            alts.forEach(function (a) {
+                rows.push({ label: a.w + "x" + a.h + " · H.264 · " + fmtSize(a.size), ck: !!S.alt && S.alt.id === a.id, act: function () { closeMenu(); switchAlt(a); } });
+            });
+        }
         var nx = nextEpisodeLoaded(S.playing);
         if (nx) {
             rows.push({ h: T("下一集") });
@@ -1932,13 +2049,7 @@
             else if (k === 13) {
                 var s = list[S.railFocus];
                 if (s.id === "__search") { S.zone = "grid"; renderRail(); updateFocus(); openSearchBox(); return; }
-                if (s.id === "__lang") {
-                    var to = I18n.lang === "en" ? "zh" : "en";
-                    R("界面语言 " + I18n.lang + " → " + to);
-                    I18n.set(to);
-                    location.reload();
-                    return;
-                }
+                if (s.id === "__lang") { S.zone = "grid"; renderRail(); updateFocus(); openLang(); return; }
                 if (s.id === "__acct") { S.zone = "grid"; renderRail(); updateFocus(); openAcct(); return; }
                 if (s.id === "__opts") { S.zone = "grid"; renderRail(); updateFocus(); openOpts(); return; }
                 S.zone = "grid";
@@ -2038,6 +2149,7 @@
         if (S.screen === "bootfail") { if (k === 13) { location.reload(); } else if (k === 10009) { exitApp(); } return; }
         if (S.screen === "login") { if (k === 10009) { leaveLogin(); } return; }
         if (S.screen === "acct") { acctKey(k); e.preventDefault(); return; }
+        if (S.screen === "lang") { langKey(k); e.preventDefault(); return; }
         if (S.screen === "opts") { optsKey(k); e.preventDefault(); return; }
         if (S.screen === "home") { homeKey(k); e.preventDefault(); }
         else if (S.screen === "player") { playerKey(k); e.preventDefault(); }

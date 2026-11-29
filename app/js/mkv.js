@@ -907,6 +907,8 @@ var Mkv = (function () {
     }
 
     return {
-        sniff: sniff, readHead: readHead, cueAt: cueAt, cueNear: cueNear, guessOffset: guessOffset, demuxer: demuxer, keyframeAt: keyframeAt
+        sniff: sniff, readHead: readHead, cueAt: cueAt, cueNear: cueNear, guessOffset: guessOffset, demuxer: demuxer, keyframeAt: keyframeAt,
+        /* 拼 MP4 sample entry 的这几个，ts.js 也用（MPEG-TS 里同样的编码） */
+        _entry: { visual: visual, audio: audio, esds: esds, aacEntry: aacEntry, ac3Stsd: ac3Stsd }
     };
 })();

@@ -29,10 +29,10 @@ var Store = (function () {
     }
     function getProgress(key) { return progress[key] || null; }
 
-    /* 每个来源有几个视频（探测结果，主页左边只列有视频的）：id → {n, at} */
+    /* 每个来源有几个视频（探测结果，主页左边只列有视频的）：id → {n, at, top}。top = 问的时候会话里最后一条消息的编号 */
     var CKEY = mine("tg.srcCount.v1"), counts = read(CKEY, {});
     function srcCount(id) { return counts[id] || null; }
-    function setSrcCount(id, n) { counts[id] = { n: n, at: Date.now() }; write(CKEY, counts); }
+    function setSrcCount(id, n, top) { counts[id] = { n: n, at: Date.now(), top: top || 0 }; write(CKEY, counts); }
 
     /* 维基百科上没找到海报的片子：一周内不再找 */
     var NKEY = "tg.noPoster.v2", noP = read(NKEY, {});
