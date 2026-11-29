@@ -5,7 +5,7 @@
  *
  * chromium-1217（Chrome for Testing 147）是 ~/code/titdev-main 里的 playwright-core 1.59.1 装的（douyin desktop-harness 的 1.63 要的是 1243）。
  * 重装：cd ~/code/titdev-main && npx --no-install playwright-core install --no-shell chromium。在 Node 26 上它下完了解压会卡住
- * （11-27、11-29 两次都停在几百 KB，进程不吃 CPU）：停掉它，下好的 zip 在 $TMPDIR/playwright-download-*/ 里，
+ * （11-27、11-29 两次都停在几百 KB，进程不吃 CPU）：停掉它，下好的 zip 在 $TMPDIR 下 playwright-download-XXXXXX 目录里，
  * rm -rf chromium-1217/chrome-mac-arm64 && ditto -x -k <zip> chromium-1217 && : > chromium-1217/INSTALLATION_COMPLETE。
  * codesign --verify --deep 说「code has no resources」是原包就这样（zip 里没有 _CodeSignature），不碍事 */
 import fs from 'node:fs';
