@@ -1334,7 +1334,7 @@
             var ext = (/\.([a-z0-9]{2,4})$/i.exec(it.fileName || "") || [])[1], kind = [it.mime || "", ext ? "." + ext : ""].filter(Boolean).join(" ");
             R((again ? (opts.alt !== undefined ? "换清晰度重开「" : "换音轨重开「") : "播放「") + Diag.priv(it.title) + "」" + fmtSize(it.size) + " " + fmtTime(it.duration) + (it.asFile ? "（文件 " + Diag.priv(it.fileName || it.mime) + "）" : "") +
               (kind ? "，" + kind : "") +
-              (startAt ? "，从 " + fmtTime(startAt) + (again ? "" : " 接着放") : "") + (moov ? "，" + (moov.mkv ? "MKV 头" : moov.ts ? "MPEG-TS 头" : "moov") + "有缓存" : "") + (opts.audio || pref.audio ? "，音轨 " + (opts.audio || pref.audio) : "") +
+              (startAt ? "，从 " + fmtTime(startAt) + (again ? "" : " 接着放") : "") + (moov ? "，" + (moov.mkv ? "MKV 头" : moov.ts ? "MPEG-TS 头" : moov.bytes ? "moov" : "缓存是空的（1.2.13 存坏的 TS 头），不用；") + (moov.mkv || moov.ts || moov.bytes ? "有缓存" : "") : "") + (opts.audio || pref.audio ? "，音轨 " + (opts.audio || pref.audio) : "") +
               (it.alts && it.alts.length ? "，备选清晰度 " + it.alts.map(altName).join(" / ") : "") +
               (alt ? "，放的是 Telegram 转好的 " + altName(alt) + (S.altAuto ? "（原画放不了，自动换的）" : "（记下的 / 菜单里选的）") : ""));
             if (startAt && !again) { toast(T("从 {0} 接着放", fmtTime(startAt))); }

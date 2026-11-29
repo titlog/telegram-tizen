@@ -170,8 +170,10 @@ var Store = (function () {
     function clearHistory() { hist = []; write(HKEY, hist); }
 
     function getMoov(key) { return get("moov", key); }
-    /* MP4：{start, bytes}（moov 原样）；MKV：{mkv: info}（mkv.js 解析好的头 + Cues，结构化克隆存进去） */
-    function putMoov(key, m) { return put("moov", key, m.mkv ? { mkv: m.mkv } : { start: m.start, bytes: m.bytes }, 12); }
+    /* MP4：{start, bytes}（moov 原样）；MKV：{mkv: info}（mkv.js 解析好的头 + Cues）；MPEG-TS：{ts: info}（ts.js 的头），结构化克隆存进去。
+     * 1.2.13 这里漏了 ts：TS 的头存成了空的 {start, bytes}，同一部第二次打开当成 MP4 的 moov，「Cannot read properties of undefined
+     * (reading 'length')」（11-29 电视自测）。读的那边（player.js、cover.js）把这种空的当没有缓存 */
+    function putMoov(key, m) { return put("moov", key, m.mkv ? { mkv: m.mkv } : m.ts ? { ts: m.ts } : { start: m.start, bytes: m.bytes }, 12); }
     /* 封面：电影海报（维基百科）或者从片子中间解出来的一帧。{bytes, kind: "poster" | "frame", mime, meta} */
     function getCover(key) { return get("cover", key); }
     function putCover(key, bytes, extra) {

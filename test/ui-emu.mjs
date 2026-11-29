@@ -42,6 +42,8 @@ addExtra('ui/ep1.mp4', { title: '测试剧 第1集', fileName: 'ep1.mp4', durati
 const altOf = (path, w, h) => fs.existsSync(`${ROOT}test/media/${path}`) ? [{ id: 'alt:' + path, w, h, codec: 'h264', size: fs.statSync(`${ROOT}test/media/${path}`).size, path }] : [];
 addExtra('ui/mp4v.mp4', { title: '备选清晰度 原画放不了', fileName: 'mp4v.mp4', duration: 20, width: 640, height: 360, alts: altOf('a_h264_fast.mp4', 640, 360) });
 addExtra('ui/ep1.mp4', { title: '备选清晰度 手动换', fileName: 'ep1b.mp4', duration: 12, width: 640, height: 360, alts: altOf('ui/ep2.mp4', 320, 180) });
+/* MPEG-TS（ONLY=ts）：同一部放两次（第二次用缓存的头）；1.2.13 存坏的空缓存项也要放得起来 */
+addExtra('ts/h264_aac.ts', { title: 'TS 测试', fileName: 'h264_aac.ts', duration: 60, asFile: true });
 /* 网慢（ONLY=slow）：一部按 150KB/s 给（片子本身约 330KB/s，会一直卡），带一档小得多的备选；一部一个字节都不给 */
 addExtra('a_h264_fast.mp4', { title: '网慢 测试', fileName: 'slow.mp4', duration: 60, width: 1280, height: 720, rate: 150000, alts: altOf('ui/ep2.mp4', 640, 360) });
 addExtra('a_h264_fast.mp4', { title: '没数据 测试', fileName: 'nodata.mp4', duration: 60, width: 1280, height: 720, rate: -1 });
@@ -677,6 +679,31 @@ if (process.env.ONLY === 'lang') {
   await page.reload(); await sleep(2500);
   await key(37, 4); await key(40, 30); await key(13); await sleep(400); await key(38, 3); await key(13); await sleep(2500);
   ok(await page.evaluate(() => I18n.lang + '/' + localStorage.getItem('tg.lang.v1')) === 'zh/zh', '在葡语界面的语言菜单里选「中文」→ ' + await page.evaluate(() => I18n.lang));
+}
+/* ---------- MPEG-TS（ONLY=ts 才跑）：放、退出来再放（缓存的头）、缓存项是空的（1.2.13 存坏的）再放 ---------- */
+if (process.env.ONLY === 'ts') {
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const playTs = async (what, want) => {
+    await search('TS 测试'); await key(13);
+    let t = 0;
+    for (let i = 0; i < 20 && t < 1; i++) { await sleep(500); t = await vt(); }
+    const last = (await ring()).split('\n').filter(l => / app: 播放「/.test(l)).pop() || '';      // 日志里片名打码成「…」
+    ok(t >= 1 && want.test(last) && !(await page.evaluate(() => document.getElementById('perr').style.display === 'block')), `${what}：t=${t.toFixed(1)}，${last.replace(/^.*，(\.ts|video)/, '$1').slice(0, 90)}`);
+    await key(10009); await sleep(800);
+  };
+  await playTs('第一次', /\.ts$|\.ts，(?!.*缓存)/);
+  await playTs('第二次（缓存的头）', /MPEG-TS 头有缓存/);
+  /* 照 1.2.13 那样：TS 的头被存成空的 {start, bytes} */
+  await page.evaluate(async () => {
+    for (let i = 0; i < 40; i++) {
+      const k = 'x' + i, m = await Store.getMoov(k);
+      if (m && m.ts) { await Store.putMoov(k, { start: undefined, bytes: undefined }); window.__tsKey = k; }
+    }
+  });
+  const broken = await page.evaluate(() => window.__tsKey || '');
+  ok(!!broken, '造了一个 1.2.13 那样的空缓存项（' + broken + '）');
+  await playTs('缓存项是空的', /缓存是空的/);
 }
 /* ---------- 网慢（ONLY=slow 才跑）：转圈超过 3 秒写着下了多少、多快；卡第二次提示换小一档（一次）；一个字节都不来的说网络没数据 ---------- */
 if (process.env.ONLY === 'slow') {

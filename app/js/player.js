@@ -567,7 +567,9 @@ var Player = (function () {
                 sess.ms.addEventListener("sourceopen", function () {
                     /* 缓存里有这部片的 moov（opts.moov = {start, bytes}）/ MKV 的头（{mkv}）就不用再下 —— 长片的 moov 有好几 MB，
                      * 电视上要 2.5–4 秒（2026-10-01 实测）。新取到的交给 opts.onMoov 存起来。 */
-                    var cm = opts.moov, got = cm && cm.mkv ? Promise.resolve({ mkv: cm.mkv, cached: true }) : cm && cm.ts ? Promise.resolve({ ts: cm.ts, cached: true }) :
+                    /* 缓存里空的那种（1.2.13 把 TS 的头存成了空的 {start, bytes}，见 store.js 的 putMoov）当没有缓存 */
+                    var cm = opts.moov && (opts.moov.mkv || opts.moov.ts || opts.moov.bytes) ? opts.moov : null;
+                    var got = cm && cm.mkv ? Promise.resolve({ mkv: cm.mkv, cached: true }) : cm && cm.ts ? Promise.resolve({ ts: cm.ts, cached: true }) :
                         cm ? Promise.resolve({ start: cm.start, bytes: cm.bytes, atHead: false, cached: true }) : findMoov(sess);
                     got.then(async function (m) {
                         if (S !== sess) { return; }

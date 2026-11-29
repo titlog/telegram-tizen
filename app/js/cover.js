@@ -34,7 +34,7 @@ var Cover = (function () {
     /* moov：缓存里有就用；没有就从文件头找，在文件尾就跳过 mdat 去找。找到的存进缓存（播放也用得上） */
     async function moovOf(item, src) {
         var cached = await Store.getMoov(item.fileKey);
-        if (cached) { return cached; }
+        if (cached && (cached.mkv || cached.ts || cached.bytes)) { return cached; }       // 空的（1.2.13 存坏的 TS 头）当没有
         var head = await readRange(src, 0, Math.min(src.size, 64 * 1024));
         /* MPEG-TS（标着 MP4 发上来的那种，ts.js）：头和时长存进同一个缓存，播放也用得上 */
         if (typeof Ts !== "undefined" && Ts.sniff(head)) {
