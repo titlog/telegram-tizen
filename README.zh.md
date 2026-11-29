@@ -54,7 +54,8 @@
   ↑↓ 换歌；按返回回到列表时接着放。FLAC 电视自己解不了，应用里自己解（边下边解）；Apple 无损（ALAC）的 m4a 放不了。离开应用就停。
 - **封面**：缩略图太黑就从片子中间解一帧，电影去维基百科找海报。
 - **网页链接**：群里发的 `.m3u8` / `.mp4` 链接直接放；**archive.org 的片子页链接**也认 —— 这是仓库里带的唯一一条站点规则
-  （`app/js/sites.js`），问 archive.org 的公开接口，挑最清楚的那份 MP4（最高 1080p）。别的网站要自己写一条规则，写在
+  （`app/js/sites.js`），问 archive.org 的公开接口，挑最清楚的那份 MP4（最高 1080p）。群里发 archive.org 的**合集页或搜索结果页**，
+  来源栏「搜索」「播放记录」下面多一项，右边是里面的片子（只列有 MP4 的），按总下载数排，往下翻一页一页取。别的网站要自己写一条规则，写在
   `app/js/sites.local.js` 里（不进仓库），格式见 [`app/js/web.js`](app/js/web.js) 开头。有 DRM 的正版平台放不了，YouTube 也不做。
 - 切到别的应用再回来，自动重连。
 - **一台电视好几个账号**：来源栏里的「账号」可以添加（扫码）、切换（不用重新扫码）、退出。每个人的来源、看到哪里各记各的。
@@ -73,8 +74,9 @@
   当文件发进你的群。字幕文件改成和片子同名（`Sintel.2010.1080p.chs.srt`），电视会自动配上。
 - **网页链接**：把 archive.org 的片子页链接发进群，比如 `https://archive.org/details/Sita_Sings_the_Blues`（1080p 动画）、
   `https://archive.org/details/TheGeneral1926`、`https://archive.org/details/his_girl_friday`。它的
-  [Feature Films](https://archive.org/details/feature_films) 合集里还有很多老电影 —— 要发单部片子的链接，合集页本身不认；
-  合集里也有上传者自称公有领域、其实不是的，转发前看一眼。
+  [Feature Films](https://archive.org/details/feature_films) 合集里还有很多老电影：把合集页（再比如
+  [Silent Films](https://archive.org/details/silent_films)）或者搜索页（`https://archive.org/search?query=buster%20keaton`）
+  发进群，它会出现在来源栏「搜索」「播放记录」下面（按 ←），删掉那条消息就没了。合集里也有上传者自称公有领域、其实不是的，转发前看一眼。
 - **音乐**：[The Open Goldberg Variations](https://archive.org/details/OpenGoldbergVariations)（Kimiko Ishizaka 弹的巴赫《哥德堡变奏曲》，CC0）
   的 MP3，发进一个频道或群。
 

@@ -319,9 +319,12 @@ var TG = (function () {
      * 常有频道链接）不算，那条已经在视频里了。新的在前。 */
     async function links(sourceId, limit) {
         var res = await again(function () { return client.searchMessages({ chatId: sourceId, filter: URLS, limit: limit || 40 }); });
+        res = res.filter(function (m) { return !(m.media && m.media.type !== "webpage"); });
+        /* 光看地址分不出片子页还是列表的（archive.org 的合集和片子都是 /details/<编号>）：没见过的问一下，最多等 3 秒，
+         * 等不到的这次当片子页，问完记下，下次就对了 */
+        await Web.learn(res.map(linkOf).filter(Boolean), 3000);
         var items = [], seen = {};
         res.forEach(function (m) {
-            if (m.media && m.media.type !== "webpage") { return; }
             var url = linkOf(m);
             if (!url || seen[url]) { return; }
             seen[url] = true;

@@ -279,6 +279,18 @@
                 } catch (e) { check("解析 archive.org " + IA[i], false, Math.round(performance.now() - t0) + "ms，" + e.message); }
             }
             check("卡片标题去掉站名", Web.title("https://archive.org/details/x", "His Girl Friday : Free Download, Borrow, and Streaming : Internet Archive") === "His Girl Friday");
+            /* 合集页当列表（11-29）：问一下认出是合集（片子页还是片子）、取两页、列表里第一部解析得出来 */
+            var FF = "https://archive.org/details/feature_films", FILM = "https://archive.org/details/" + IA[2], tl = performance.now();
+            try {
+                var asked = await Web.learn([FF, FILM], 10000);
+                check("archive.org 合集认成列表、片子页还是片子", Web.listable(FF) && !Web.playable(FF) && Web.playable(FILM) && !Web.listable(FILM),
+                      "问了 " + asked + " 个，" + Math.round(performance.now() - tl) + "ms，名字「" + Web.listTitle(FF, "") + "」");
+                var lp = await Web.list(FF), lp2 = lp.next ? await Web.list(FF, lp.next) : { items: [], ms: 0 };
+                check("archive.org 合集取两页", lp.items.length > 0 && lp2.items.length > 0,
+                      lp.items.length + " + " + lp2.items.length + " / " + lp.total + "，" + Math.round(lp.ms) + " + " + Math.round(lp2.ms) + "ms");
+                var r1 = await Web.resolve(lp.items[0].url);
+                check("合集里第一部解析得出来", r1.type === "mp4", Math.round(r1.ms) + "ms，" + r1.how);
+            } catch (e) { check("archive.org 合集当列表", false, e.message); }
             await localPlay("g_qt_wave.mov", "QuickTime 写法的声音条目（mp4a 在 wave 里）放起来", { pause: true });
             await localPlay("h_opus_chmismatch.mp4", "Opus 条目的声道数和 dOps 对不上的放起来");
             await localPlay("l_frag.mp4", "分段 MP4（fragmented）整份读进来放起来");

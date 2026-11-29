@@ -28,7 +28,7 @@ app/js/i18n.js    界面语言：中文原句当键查英文（T("…")），跟
 app/js/lang-es.js / lang-pt.js  西语、葡语的表（I18n.add），键和 EN 一一对上
 app/js/subs.js    字幕：外挂文件（SRT/ASS/VTT，GBK/Big5 自动认）、tx3g、MKV 的文字和 PGS 图形字幕、画到屏幕上
 app/js/web.js     网页链接：按站点规则解析出视频地址（XHR，不行就隐藏框）；HLS 给 hls.js（vendor/hls.min.js），MP4 给播放引擎（httpSource）；列表页当来源
-app/js/sites.js   仓库里带的站点规则，只有 archive.org 一条（问公开接口挑 MP4），随更新下发
+app/js/sites.js   仓库里带的站点规则，只有 archive.org 一条（问公开接口挑 MP4；合集页、搜索页当列表），随更新下发
 app/js/sites.local.js  站点规则（Web.register），本机自己写，不进仓库
 app/js/store.js   本地：看到哪里（localStorage，按账号分开）、上次的来源、moov 缓存（IndexedDB，留 12 个，整台电视共用）
 build/src/        mtcute 打包：worker.js（后台线程里的客户端）先打成文本，嵌进 entry.js（主线程的端口 + 二维码）
@@ -81,13 +81,13 @@ node test/apikey.mjs                             # 改 apikey.js、填写页、�
 zsh tools/deploy.sh --diag                       # 诊断日志在电视上走一遍（7 步，1 分钟）；先开 PORT=8096 node ../bilibili-tizen/tools/diag-local.mjs
 zsh tools/deploy.sh --loginexpiry                # 扫码页上后台线程的连接作废，看是不是重连、换码（3 步，2 分钟；会添加一个账号再取消）
 zsh tools/deploy.sh --samples                    # README「拿什么试」那几部片在电视上走一遍：archive.org 解析 + 1080p 连放 + 快进，Sintel MKV + 字幕，
-                                                 # 加 test/media 里两部声音条目要改写的、一段分段 MP4、暂停 6 秒再放、标成 MP4 的 TS（20 步，2 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
+                                                 # 加 test/media 里两部声音条目要改写的、一段分段 MP4、暂停 6 秒再放、标成 MP4 的 TS、archive.org 合集当列表（23 步，2 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --legacy                     # 在这台（有 BigInt 的）电视上强制用老电视那份 mtcute：正常那份、老那份各放同一部片子对照
 zsh tools/deploy.sh --music                      # 音乐在电视上走一遍：MP3 → FLAC（软件解）→ M4A，换歌、快进、返回接着放，<audio> 不收的 WAV / MP3 / M4A 改用 Web Audio（15 步）；先开 RATE=0 LAT=0 node test/serve.mjs
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall= / ?fatal=1 / ?resume= / ?ref=1，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / report / alt / slow / scan / lang 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / report / alt / slow / scan / lang / ia 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
 ```
 **自测构建（--diag / --loginexpiry / --samples / --music）测完马上 `zsh tools/deploy.sh` 装回正常构建。**
 

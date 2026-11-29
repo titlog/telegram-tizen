@@ -20,6 +20,9 @@
  *       listTitle: function (u, 预览标题) { … },   // 来源栏上的名字
  *       parseList: function (html, base, page, H) { … },   // → {items: [{url, title, image, duration}], next: {page, url} | null, total}
  *       listReady: function (doc) { … },          // 隐藏框里的列表页加载好了没有
+ *       loadList: async function (u, page, H) { … },   // 可选：有公开接口的站直接问接口，不取页面 → 和 parseList 一样
+ *       kind: function (u, H) { … },              // 可选：光看地址分不出片子页还是列表的（path 对得上的地址也可能是列表）：
+ *                                                 //   null = 不用问（就是片子页）；不然 → Promise<{kind: "list" | "page", title} | null>
  *       // 要登录才看得到的列表：
  *       needLogin: function (u) { … },
  *       isLoginPage: function (url) { … },        // XHR 落到的地址是不是登录页（= 没登录上）
@@ -35,6 +38,7 @@
  *   Web.meta(url)                       → Promise<{title, image}>（页面的 og:title / og:image，卡片用；存在电视上）
  *   Web.player(video, report, onState)  和 Player 一样的接口：open(item, {startAt}) / seek / toggle / close / time / duration
  *   Web.listable(url) / Web.listTitle(url, 预览标题)
+ *   Web.learn(urls, ms)                 规则有 kind 的地址先问一下是不是列表（问过的记在电视上），最多等 ms；之后 playable / listable 照问到的算
  *   Web.list(url, cursor)               → Promise<{items, next, total}>；要登录时抛 err.needLogin
  *   Web.login(url, 账号, 密码)           → Promise<{ok, msg}>
  *
@@ -54,13 +58,55 @@ var Web = (function () {
     function parse(url) { try { return new URL(url); } catch (e) { return null; } }
     function host(url) { var u = parse(url); return u ? u.hostname : ""; }
 
-    /* 规则的 path 对得上的排在直链前面：archive.org 的 /details/<编号>/<文件名>.mp4 是网页，不是文件 */
+    /* 光看地址分不出片子页还是列表的（archive.org 的 /details/<编号>：一部片子，也可能是一个合集）：规则的 kind 问过一次，
+     * 记在电视上 —— 地址（规整过的）→ {k: "list" | "page", t: 列表的名字}。整台电视共用（是站的事，不是人的事）；片子页留 KMAX 个，
+     * 列表不删（来源栏上存着它，删了就打不开了；也没几个）。 */
+    var KKEY = "tg.webKind.v1", KMAX = 500, kinds = null, asking = {};
+    function kindStore() {
+        if (!kinds) { try { kinds = JSON.parse(localStorage.getItem(KKEY) || "{}"); } catch (e) { kinds = {}; } }
+        return kinds;
+    }
+    function pathRule(u) {
+        for (var i = 0; i < SITES.length; i++) {
+            if (SITES[i].path && SITES[i].host.test(u.hostname) && SITES[i].path.test(u.pathname)) { return SITES[i]; }
+        }
+        return null;
+    }
+    function kindKey(s, u) { var c = new URL(u.href); c.hash = ""; if (s.normalize) { s.normalize(c); } return c.href; }
+    /* 问过、是列表的：→ {s: 规则, t: 名字} */
+    function learnedList(u) {
+        var s = pathRule(u), k = s && s.kind ? kindStore()[kindKey(s, u)] : null;
+        return k && k.k === "list" ? { s: s, t: k.t || "" } : null;
+    }
+    async function learn(urls, ms) {
+        var m = kindStore(), jobs = [];
+        urls.forEach(function (url) {
+            var u = parse(url), s = u && /^https?:$/.test(u.protocol) ? pathRule(u) : null;
+            if (!s || !s.kind) { return; }
+            var key = kindKey(s, u);
+            if (m[key] || asking[key]) { return; }
+            var p = s.kind(u, H);
+            if (!p) { return; }
+            asking[key] = true;
+            jobs.push(p.then(function (r) {
+                if (!r || (r.kind !== "list" && r.kind !== "page")) { return; }      // 问不出来：这次当片子页，下次再问
+                m[key] = r.kind === "list" ? { k: "list", t: String(r.title || "").slice(0, 120) } : { k: "page" };
+                var pages = Object.keys(m).filter(function (k) { return m[k].k === "page"; });
+                for (var i = 0; i < pages.length - KMAX; i++) { delete m[pages[i]]; }
+                try { localStorage.setItem(KKEY, JSON.stringify(m)); } catch (e) {}
+            }).catch(function () {}).then(function () { delete asking[key]; }));
+        });
+        /* 等不到的接着问完、记下来，下次就用上了 */
+        if (jobs.length) { await Promise.race([Promise.all(jobs), sleep(ms)]); }
+        return jobs.length;
+    }
+
+    /* 规则的 path 对得上的排在直链前面：archive.org 的 /details/<编号>/<文件名>.mp4 是网页，不是文件。问过是列表的不是片子页 */
     function siteOf(url) {
         var u = parse(url), i;
         if (!u || !/^https?:$/.test(u.protocol)) { return null; }
-        for (i = 0; i < SITES.length; i++) {
-            if (SITES[i].path && SITES[i].host.test(u.hostname) && SITES[i].path.test(u.pathname)) { return SITES[i]; }
-        }
+        var p = pathRule(u);
+        if (p) { return learnedList(u) ? null : p; }
         if (DIRECT.test(u.pathname)) { return { name: "direct" }; }
         for (i = 0; i < SITES.length; i++) {
             if (!SITES[i].path && SITES[i].host.test(u.hostname)) { return SITES[i]; }
@@ -79,7 +125,8 @@ var Web = (function () {
         for (var i = 0; i < SITES.length; i++) {
             if (SITES[i].list && SITES[i].host.test(u.hostname) && SITES[i].list(u)) { return SITES[i]; }
         }
-        return null;
+        var l = learnedList(u);
+        return l ? l.s : null;
     }
     function typeOf(url) { var u = parse(url); return u && /\.mp4$/i.test(u.pathname) ? "mp4" : "hls"; }
 
@@ -196,14 +243,23 @@ var Web = (function () {
     /* cursor：第一页传 undefined，之后传上一页返回的 next */
     async function list(url, cursor) {
         var s = listOf(url), page = cursor ? cursor.page : 1, t0 = performance.now();
+        /* 来源栏上存着、电视上问过的答案却没了（清过数据之类）：再问一次 */
+        if (!s && await learn([url], 10000)) { s = listOf(url); }
         if (!s) { throw new Error(tx("不认识这个列表：{0}", url)); }
-        if (!s.parseList) { throw new Error(s.name + " 的规则没有 parseList"); }
+        if (!s.parseList && !s.loadList) { throw new Error(s.name + " 的规则没有 parseList"); }
         var wantLogin = s.needLogin && s.needLogin(new URL(url));
         if (wantLogin) {
             var acct = accounts()[new URL(url).hostname];
             if (!acct) { var e0 = new Error(tx("要登录一次（查账号编号）")); e0.needLogin = true; throw e0; }
             url = s.publicUrl(new URL(url), acct);
             wantLogin = false;
+        }
+        /* 有公开接口的站（archive.org）：不取页面 */
+        if (s.loadList) {
+            var o = await s.loadList(new URL(url), page, H);
+            o.how = "接口";
+            o.ms = performance.now() - t0;
+            return o;
         }
         var at = cursor ? cursor.url : url;
         var r = await getRetry(at, 15000), html = null, how = "XHR" + (r.tries > 1 ? " 第 " + r.tries + " 次" : "");
@@ -251,7 +307,7 @@ var Web = (function () {
         var s = listOf(url), u = parse(url);
         if (!s || !u) { return ""; }
         var cleanPreview = preview && !/just a moment|attention required/i.test(preview) ? preview : "";
-        var t = s.listTitle && s.listTitle(u, cleanPreview);
+        var t = (s.listTitle && s.listTitle(u, cleanPreview)) || (learnedList(u) || {}).t;
         if (t) { return t; }
         if (cleanPreview) { return cleanPreview.split(/\s[-|｜–]\s/)[0]; }
         return decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || u.hostname);
@@ -526,7 +582,7 @@ var Web = (function () {
 
     /* 去掉 #…，再按站点规整（见各站的 normalize） */
     function normalize(url) {
-        var s = siteOf(url), u = parse(url);
+        var u = parse(url), s = siteOf(url) || (u && (learnedList(u) || {}).s);
         if (!s || !u) { return url; }
         u.hash = "";
         if (s.normalize) { s.normalize(u); }
@@ -537,7 +593,7 @@ var Web = (function () {
         register: register,
         playable: function (url) { return !!siteOf(url); },
         listable: function (url) { return !siteOf(url) && !!listOf(url); },
-        list: list, login: login, listTitle: listTitle, title: titleOf,
+        list: list, login: login, listTitle: listTitle, title: titleOf, learn: learn,
         normalize: normalize,
         site: function (url) { var s = siteOf(url); return s ? (s.name === "direct" ? host(url) : s.name) : ""; },
         resolve: resolve, meta: meta, cachedMeta: cachedMeta, player: player, httpSource: httpSource, host: host

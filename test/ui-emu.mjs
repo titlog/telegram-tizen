@@ -67,6 +67,8 @@ const subFiles = { 'Double.Audio.2020.mp4': [{ name: 'Double.Audio.2020.chs.srt'
  * ffmpeg -i ../a_h264_fast.mp4 -c copy -bsf:v h264_mp4toannexb -hls_time 4 -hls_playlist_type vod -hls_key_info_file k.info -hls_segment_filename 'a%03d.ts' a.m3u8） */
 const webUrl = 'http://localhost:8768/test/media/hls/a.m3u8';
 const favUrl = 'https://videos.example/my/favourites/';
+/* ONLY=ia：群里多一个 archive.org 合集的链接，假的 links() 照 tg.js 那样先 Web.learn（连真的 archive.org）再分片子页还是列表 */
+const iaUrl = process.env.ONLY === 'ia' ? 'https://archive.org/details/feature_films' : null;
 const links = [{ kind: 'weblist', url: favUrl, title: '示例站 收藏', date: Date.now() - 50 * 86400000 }, { kind: 'web', key: 'w0', fileKey: 'web:' + webUrl, url: webUrl, site: 'localhost', doc: null, title: '网页链接：HLS 加密测试片',
   size: 0, duration: 0, date: Date.now() - 40 * 86400000, info: { year: '', rating: '', director: '' } }];
 
@@ -74,7 +76,7 @@ const stub = `
 var TG = (function () {
   var ITEMS = ${JSON.stringify(items)};
   ITEMS.forEach(function (it) { it.date = new Date(it.date); });
-  var LINKS = ${JSON.stringify(links)};
+  var LINKS = ${JSON.stringify(links)}, IA = ${JSON.stringify(iaUrl)};
   var EXTRA = ${JSON.stringify(extra)};
   EXTRA.forEach(function (it) { it.date = new Date(it.date); });
   var SUBS = ${JSON.stringify(subFiles)};
@@ -139,7 +141,10 @@ var TG = (function () {
     videos: async function (src) { await new Promise(function (r) { setTimeout(r, 300); });
       if (src === 7) { throw new Error("Telegram API error 400: CHANNEL_PRIVATE"); }
       var list = src === 3 ? [] : src === 6 ? MUSIC : src === 1 ? ITEMS.slice(0, 3) : ITEMS; return { items: list, next: undefined, total: list.length }; },
-    links: async function (src) { return src === 3 || src === 1 || src === 6 ? [] : LINKS; },
+    links: async function (src) { if (src === 3 || src === 1 || src === 6) { return []; }
+      if (!IA) { return LINKS; }
+      await Web.learn([IA], 10000);
+      return (Web.listable(IA) ? [{ kind: "weblist", url: IA, title: Web.listTitle(IA, ""), date: Date.now() }] : Web.playable(IA) ? [{ kind: "web", url: IA, title: "（当成片子了）" }] : []).concat(LINKS); },
     thumb: async function (it) { window.__thumbCall && window.__thumbCall(); if (it.file === "e_long_2h" || it.file === "c_hevc") { return null; }
       if (it.kind === "music") { if (!it.art) { return null; } var ab = await (await fetch("/test/media/thumbs/" + it.art + ".jpg")).arrayBuffer();
         return { url: URL.createObjectURL(new Blob([ab], { type: "image/jpeg" })), bytes: ab }; }
@@ -760,6 +765,24 @@ if (process.env.ONLY === 'alt') {
   await hold(13, 900); await sleep(300);
   ok((await menuRows()).some(r => /320x180/.test(r) && /✓/.test(r)), '换完菜单里 320x180 打勾');
   await key(10009); await key(10009); await sleep(800);
+}
+/* ---------- archive.org 合集当来源（ONLY=ia 才跑，连真的 archive.org）：群里的合集链接问过认成列表 → 来源栏最上面的网页列表
+ * 是「Feature Films」→ 网格（封面是 archive.org 180 宽的小图拉大、有的带时长）→ 放第一部 ---------- */
+if (process.env.ONLY === 'ia') {
+  await sleep(3000);
+  console.log('  提示：' + await txt('#toast'));
+  await key(37, 3); await key(38, 8); await key(40, 2); await sleep(300);      // 最上面是「搜索」「播放记录」，再下一个是网页列表
+  console.log('  来源栏：' + await page.evaluate(() => [...document.querySelectorAll('.src')].slice(0, 5).map(e => (e.classList.contains('focus') ? '>' : '') + e.textContent).join(' | ')));
+  await shot('ia-1-rail');
+  await key(13); await sleep(6000);
+  console.log('  网格：' + await page.evaluate(() => document.querySelectorAll('.card').length) + ' 张卡片，' + await txt('#src-sub') + '；第一张：' + await txt('.card'));
+  await shot('ia-2-grid');
+  await key(13);
+  const t0 = Date.now();
+  while (Date.now() - t0 < 40000 && !(await vt() > 1)) { await sleep(500); }
+  console.log('  第一部：' + Math.round((Date.now() - t0) / 1000) + ' 秒后 t=' + (await vt()).toFixed(1) + '，' + await txt('#ov-title') + '，错误：' + (await txt('#perr') || '无'));
+  await shot('ia-3-play');
+  await key(10009); await sleep(800);
 }
 /* ---------- 来源栏的刷新只问有新消息的会话（ONLY=scan 才跑）：第一圈全问；再来一圈一个都不问；一个会话来了新消息只问它；
  * 一天前问过的照问（删了消息数目会变） ---------- */

@@ -84,7 +84,9 @@ the original picture quality, and your phone is free as soon as the message is s
   film is decoded instead; films get a poster from Wikipedia.
 - **Web links**: `.m3u8` and `.mp4` links posted in a group play directly, and so do **archive.org film pages** —
   the one site rule the repository ships (`app/js/sites.js`) asks archive.org's public API for the item's files and
-  picks the sharpest MP4, up to 1080p. Other sites need a site rule, which you write yourself in
+  picks the sharpest MP4, up to 1080p. An archive.org **collection or search-results page** posted in a group
+  becomes a source of its own in the source list (under Search and History): its films that have an MP4, most
+  downloaded first, a page at a time. Other sites need a site rule, which you write yourself in
   `app/js/sites.local.js` (it is not in the repository); the format is at the top of [`app/js/web.js`](app/js/web.js).
   Services with DRM cannot be played, and YouTube is not attempted.
 - Switch to another app and back, and it reconnects on its own.
@@ -129,9 +131,11 @@ All of these can be shared legally, and between them they exercise the main feat
   (`Sintel.2010.1080p.chs.srt`) and post it in the same group, and the TV pairs them.
 - **Web links**: post archive.org film pages in the group, for example
   `https://archive.org/details/Sita_Sings_the_Blues` (1080p animation), `https://archive.org/details/TheGeneral1926`,
-  `https://archive.org/details/his_girl_friday`. Its [Feature Films](https://archive.org/details/feature_films)
-  collection has many more — post the page of a single film; the collection page itself is not recognised. Some
-  uploads there claim to be public domain when they are not, so check before you share.
+  `https://archive.org/details/his_girl_friday`. Post a collection page such as
+  [Feature Films](https://archive.org/details/feature_films) or [Silent Films](https://archive.org/details/silent_films),
+  or a search page such as `https://archive.org/search?query=buster%20keaton`, and it appears in the source list
+  under Search and History (press Left); delete the message and it goes away. Some uploads there claim to be public
+  domain when they are not, so check before you share.
 - **Music**: the MP3s of [The Open Goldberg Variations](https://archive.org/details/OpenGoldbergVariations) (Bach played
   by Kimiko Ishizaka, CC0), posted to a channel or group.
 
