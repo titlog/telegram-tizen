@@ -570,11 +570,17 @@ var TG = (function () {
                 });
             },
             /* 下载停了、重开也没字节（player.js 的 stalled）：1 重新取这条消息；2 重建到存这个文件的 DC 的那组连接（mtcute 的 recreateDc：
-             * 那个 DC 的主连接、下载连接一起拆了重连，config 先刷新一次；文件就在主 DC 上的话主连接也跟着重来）。回一句做了什么 */
+             * 那个 DC 的连接拆掉、从表里删掉，下次用到时新建）。回一句做了什么。
+             * 文件在主 DC 上的不重建：mtcute（0.32.3，network-manager.js 的 recreateDc）先拆掉主连接，再刷 config、连新的，
+             * 中间哪一步失败了就把**拆掉的那个**放回去当主连接 —— 之后每个请求当场「Connection destroyed」，再重建一次是
+             * 「Cannot read properties of undefined (reading 'sent')」，整个应用瘫到重开为止。11-28 一台 Tizen 10（1.2.11）：
+             * Telegram 那会儿整个不答话（重新取消息 15 秒没回），重建 DC2（就是主 DC）15 秒没回，之后下载、取消息、来源列表全是这句；
+             * 重开应用 634ms 就连上了。这是第 2 步第一次在电视上跑，一次没帮上 */
             recover: async function (level) {
                 if (level === 1) { return (await refetch()) ? "取到了，文件在 DC" + (item.doc.dcId || "?") : "没取到（消息删了？）"; }
                 var dc = item.doc && item.doc.dcId;
                 if (!dc) { return "不知道文件在哪个 DC，没动"; }
+                if (dc === await client.getPrimaryDcId()) { return "文件在主 DC" + dc + "，不拆主连接（拆了重建不成整个客户端就坏了），只重开"; }
                 await again(function () { return client.recreateDc(dc); });
                 return "DC" + dc + " 重建好了";
             },

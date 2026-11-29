@@ -6,7 +6,7 @@
  * 引擎没有 crypto.subtle 的电视什么都验不了，所以永远不更新。
  *
  * 只在下次启动生效，绝不在跑着的时候换：在放着的视频底下换代码是这个应用不需要的一类 bug。每次开机一分钟后
- * 查一次（不看上次什么时候查的），开着就每六小时一次、从后台回来离上次超过一小时也查，查失败了早点再查（waitAfter）。不避开播放：manifest 不到 1KB，更新包几百 KB
+ * 查一次（不看上次什么时候查的；出了事几秒后就查，见 soon），开着就每六小时一次、从后台回来离上次超过一小时也查，查失败了早点再查（waitAfter）。不避开播放：manifest 不到 1KB，更新包几百 KB
  * （mtcute、hls.js 不在里面，见 boot.js）、每个版本只下一次，和放着的片子比是零头。
  *
  * 这个文件在每个更新包里，所以检查的逻辑本身能被更新修好；boot.js 和钥匙不能。tools/update-verify.mjs
@@ -24,6 +24,7 @@ var Update = (function () {
         "https://cdn.jsdelivr.net/gh/titlog/telegram-tizen@master/update/manifest.json"
     ];
     var FIRST_DELAY = 60000;
+    var SOON = 3000;                     /* 出了事（启动出错、读不到来源）：这次开机的检查不等那一分钟，见 soon() */
     var EVERY = 6 * 3600 * 1000;
     var RETRY = 15 * 60000;              /* 查失败之后；连着失败每次翻倍 */
     var WAKE_GAP = 3600 * 1000;          /* 从后台回来：离上次检查超过这么久就再查一次 */
@@ -247,7 +248,16 @@ var Update = (function () {
     /* 每次开机的第一次检查不看记录。以前开机也要等满离上次 6 小时：2026-10-22 一小时发一版，
      * 装好就查过一次的电视之后怎么开都不查，「用一会儿，下次打开就是新的」不成立（bilibili-tizen #5，
      * 那位每版都重装）。一次开机多一个 manifest，一 KB。 */
-    var firstOfRun = true;
+    var firstOfRun = true, hurried = false, inited = false;
+    /* 出了事（启动出错、读不到来源里的视频）：这次开机的第一次检查提前到几秒后。11-24 起一台 Tizen 9 每次打开都「读不到来源里的视频」
+     * （会话库撞了，1.2.11 修好的那个），到 11-28 还在跑出事的安装包 1.2.9：多半每次看见空主页就退出了、没开够一分钟，检查没轮到
+     * （日志在出事那一刻就传了，之后开了多久看不到）。修好它的那版得先到得了它手上。一次开机只提前一次；这次开机已经查过的不另查 */
+    function soon(why) {
+        if (hurried || !firstOfRun || checking) { return; }
+        hurried = true;
+        report("update", why + "：这次开机的检查提前到 " + SOON / 1000 + " 秒后");
+        if (inited) { schedule(SOON); }
+    }
     function tick() {
         if (!firstOfRun) {
             var wait = waitAfter(parse(get(K_LAST)), now());
@@ -282,10 +292,12 @@ var Update = (function () {
                 put(K_SEEN, info.running);
                 if (opts.notice) { opts.notice("已更新到 " + info.running); }
             }
-            schedule(opts.firstDelay || FIRST_DELAY);
+            inited = true;
+            schedule(hurried ? SOON : opts.firstDelay || FIRST_DELAY);
         },
         check: function (done) { check(function (r) { rearm(); if (done) { done(r); } }); },
         wake: wake,
+        soon: soon,
         status: function () {
             var info = Boot.info(), last = parse(get(K_LAST)) || {};
             return {

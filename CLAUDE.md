@@ -47,6 +47,7 @@ test/legacy-bigint.mjs  build/legacy/jsbi-bigint.js 对着原生 BigInt 随机�
 test/check-subs.mjs subs.js 校验（编码、格式、tx3g、MKV 块；PGS 和 ffmpeg 的渲染逐像素比）
 test/i18n.mjs     界面每句话都有英文、占位符对得上；app.js 里往屏幕上写的地方没有漏套 T
 test/peer-clash.mjs  会话库里存着的人和新来的撞了（唯一索引）：真的 mtcute IdbStorage + 真的 tg.js，清缓存、会话不丢
+test/recover-dc.mjs  下载停了的第 2 步：文件在主 DC 上不调 recreateDc（拆主连接重建不成整个客户端就坏了），别的 DC 照调
 test/apikey.mjs   API ID 从哪来、填写页：没带 / 带的被拒 / 打乱过的 / 能用，键盘真敲进输入框（假 Telegram 层，截图 logs/api-*.png）
 test/run.mjs      播放引擎桌面测试（Playwright + test/serve.mjs 限速模拟电视）
 test/web.mjs      网页链接那条路：真网站解析 → 放 → 跳转（NOXHR=1 走隐藏框）
@@ -70,6 +71,7 @@ node test/check-subs.mjs                         # 改 subs.js 之后
 node test/i18n.mjs                               # 改了界面上的字之后
 node test/compat.mjs                             # 改 build/src/compat.js 之后（deploy 也跑）
 node test/peer-clash.mjs                         # 改 tg.js 的 again / login、mtcute 版本之后
+node test/recover-dc.mjs                         # 改 tg.js 数据源的 recover、mtcute 版本之后
 node test/apikey.mjs                             # 改 apikey.js、填写页、登录出错的处理之后（UILANG=en 英文）
 zsh tools/deploy.sh --diag                       # 诊断日志在电视上走一遍（7 步，1 分钟）；先开 PORT=8096 node ../bilibili-tizen/tools/diag-local.mjs
 zsh tools/deploy.sh --loginexpiry                # 扫码页上后台线程的连接作废，看是不是重连、换码（3 步，2 分钟；会添加一个账号再取消）

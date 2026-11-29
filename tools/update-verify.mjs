@@ -331,6 +331,28 @@ ok(timers.length === n0 + 1 && timers[timers.length - 1].ms === 60000, "离上�
 next = await fire();
 ok(/^不用下载/.test(lastReport()) && next === E, "从后台回来的那次照查，之后 " + Math.round(next / MIN / 60) + " 小时");
 
+/* 11-28：出了事（启动出错、读不到来源）的那次开机，检查提前到几秒后 —— 打开就出事、马上退出的电视也拿得到修好它的那版 */
+const S3 = loadUpdate({ Date: function () { return { getTime: () => clock }; }, localStorage: S.localStorage,
+  setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {}, XMLHttpRequest: FakeXhr });
+S3.Boot.PUBKEY = testPub;
+S3.Update.init({ report: (k, t) => reports.push(t) });
+ok(timers[timers.length - 1].ms === 60000, "开机：照旧一分钟后查");
+S3.Update.soon("启动出错");
+ok(timers[timers.length - 1].ms === 3000 && /^启动出错：这次开机的检查提前到 3 秒后/.test(lastReport()), "出了事 → 3 秒后查：「" + lastReport() + "」");
+const h1 = timers.length;
+S3.Update.soon("读不到来源里的视频");
+ok(timers.length === h1, "同一次开机又出事 → 不再排");
+next = await fire();
+ok(/^不用下载/.test(lastReport()) && next === E, "提前的就是开机那次检查（「" + lastReport() + "」），之后 " + Math.round(next / MIN / 60) + " 小时");
+S3.Update.soon("读不到来源里的视频");
+ok(timers.length === h1 + 1, "这次开机已经查过 → 出事也不另查");
+const S4 = loadUpdate({ Date: function () { return { getTime: () => clock }; }, localStorage: S.localStorage,
+  setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {}, XMLHttpRequest: FakeXhr });
+S4.Update.soon("启动出错");
+const h2 = timers.length;
+S4.Update.init({ report: (k, t) => reports.push(t) });
+ok(timers.length === h2 + 1 && timers[timers.length - 1].ms === 3000, "init 之前就出了事 → init 排在 3 秒后");
+
 console.log("「已更新到」只提示一次");
 function initWith(store) {
   const notices = [];

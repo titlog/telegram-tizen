@@ -447,6 +447,7 @@
             }
             $("empty").innerHTML = T("读不到这里的视频：{0}<br>按确认重试", esc(errStr(e))) + reportHtml(240);
             Diag.incident("读不到来源里的视频：" + errStr(e));
+            hurryUpdate("读不到来源里的视频");
             return;
         }
         if (g !== S.gen) { return; }
@@ -2065,6 +2066,9 @@
                      music: function () { return { item: S.mu.item, index: music.index(), count: music.list().length, time: music.time(), paused: music.paused() }; },
                      playMusic: function (list, i) { playMusic(list[i], list); }, stopMusic: function () { stopMusic("自测"); } };
 
+    /* 出了事：这次开机的更新检查别等那一分钟（update.js 的 soon）。修好它的那版要先到得了打开就出事、马上退出的电视 */
+    function hurryUpdate(why) { try { Update.soon(why); } catch (e) {} }
+
     /* 要等多久，说给人听：59 分钟、2 小时 5 分钟 */
     function waitText(sec) {
         if (sec < 60) { return T("{0} 秒", sec); }
@@ -2087,11 +2091,12 @@
             return;
         }
         Diag.incident("启动出错：" + errStr(e));
+        hurryUpdate("启动出错");
         /* 以前屏幕上什么都不变：扫码页上码不再换、或者停在空白的主页，观众只能干等。到了主页之后的错各处自己管（来源、播放器） */
         if (S.screen !== "home") { bootFail(T("启动出错"), esc(errStr(e)) + "<br>" + T("按确认重试，按返回键退出")); }
     });
 
-    /* 自动更新（update.js）：先报这次跑的是哪份代码、为什么，每次开机一分钟后查，开着每六小时；第一次跑一个新下载的版本时提示一次 */
+    /* 自动更新（update.js）：先报这次跑的是哪份代码、为什么，每次开机一分钟后查（出了事几秒后，hurryUpdate），开着每六小时；第一次跑一个新下载的版本时提示一次 */
     try { Update.init({ report: Log.report, notice: function () { toast(T("已更新到 {0}", Boot.info().running), 4000); } }); }
     catch (e) { R("Update.init 抛异常：" + errStr(e)); }
     /* 这次启动 boot.js 扔掉了一个走不到首页的更新包。观众什么都看不到（照常跑安装包），开发者只能从这里知道 */
