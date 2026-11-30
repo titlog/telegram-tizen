@@ -239,10 +239,28 @@
         TG.source = function (x) { return x.http ? src : orig(x); };
         var incidents = [], origIncident = Diag.incident;
         Diag.incident = function (r) { incidents.push(r); origIncident(r); };
+        /* expect.corrupt = "audio" / "video"：这一部那一路第一段媒体数据之后的都换成长度只有 4 的盒子（不合法），电视的 MSE 当场解析出错
+         * —— 冒充 11-29 那台 Tizen 8 上一进去就 DECODER_ERROR_NOT_SUPPORTED 的声音。放完还原 */
+        var addSB = MediaSource.prototype.addSourceBuffer, appendSB = SourceBuffer.prototype.appendBuffer;
+        if (expect.corrupt) {
+            it.fileKey += ":" + expect.corrupt;
+            Store.setPrefs(it.fileKey, { noAudio: undefined, alt: undefined });
+            MediaSource.prototype.addSourceBuffer = function (mime) { var sb = addSB.call(this, mime); sb.__kind = /^audio/.test(mime) ? "audio" : "video"; sb.__n = 0; return sb; };
+            SourceBuffer.prototype.appendBuffer = function (buf) {
+                if (this.__kind === expect.corrupt && ++this.__n > 1) { var j = new Uint8Array(Math.max(64, buf.byteLength || 0)); for (var k = 3; k < j.length; k += 4) { j[k] = 4; } return appendSB.call(this, j); }
+                return appendSB.call(this, buf);
+            };
+        }
         try {
             Store.setProgress(it.fileKey, 0, 12, it.title);
             var t0 = Date.now();
             window.__app.play(it);
+            if (expect.corrupt === "video") {
+                var shown = await until(function () { return document.getElementById("perr").style.display === "block" ? true : null; }, 40000);
+                check(what, !!shown && incidents.length === 1, "错误「" + txt("perr") + "」，上传 " + incidents.length + " 次" + (incidents.length ? "：" + incidents.join(" / ") : ""));
+                await backHome();
+                return;
+            }
             if (expect.refuse) {
                 /* 放不了的：屏幕上说清楚是什么、不放留 issue 的码、不当出事 */
                 var said = await until(function () { return expect.refuse.test(txt("perr")) ? true : null; }, 30000);
@@ -252,7 +270,8 @@
                 return;
             }
             var ok = await until(playing(1), 30000);
-            check(what, !!ok, ok ? (Date.now() - t0) + "ms 走起来，" + vid().videoWidth + "x" + vid().videoHeight + "，提示「" + txt("toast") + "」" : "30 秒没走起来：" + stateNow());
+            check(what, !!ok && (!expect.corrupt || /声音|sound|sonido|som/.test(txt("toast")) && incidents.some(function (r) { return /不带声音放出来了/.test(r); })),
+                  ok ? (Date.now() - t0) + "ms 走起来，" + vid().videoWidth + "x" + vid().videoHeight + "，提示「" + txt("toast") + "」" + (expect.corrupt ? "，出事 " + incidents.length + " 次：" + incidents.join(" / ") : "") : "30 秒没走起来：" + stateNow());
             if (ok && expect.pause) {
                 /* 暂停 6 秒再接着放（11-21 一台 Tizen 5.5：暂停几分钟再放，画面不走、20 秒后监视重开才好）：接着放 3 秒内播放头要走。
                  * 日志里那行「接着放（暂停了…）」写着按下时、2 秒后的 readyState 和各轨缓冲 */
@@ -263,7 +282,7 @@
                 check("暂停 6 秒再接着放，3 秒内走起来", !!go, go ? (Date.now() - t1) + "ms，" + b.toFixed(1) + " → " + vid().currentTime.toFixed(1) : "没走：" + stateNow() + "，readyState " + vid().readyState);
             }
             await backHome();
-        } finally { TG.source = orig; Diag.incident = origIncident; }
+        } finally { TG.source = orig; Diag.incident = origIncident; MediaSource.prototype.addSourceBuffer = addSB; SourceBuffer.prototype.appendBuffer = appendSB; }
     }
 
     async function samplesRun() {
@@ -304,6 +323,9 @@
             await webPlay("TheGeneral1926", false);
             await sintel();
             await altCheck("备选清晰度");
+            /* 出画面前解码出错、没有备选（11-29）：声音坏了 → 不带声音放起来、说一声；画面坏了 → 不带声音也放不了、照常报错 */
+            await localPlay("a_h264_fast.mp4", "声音解不了 → 不带声音放起来、说一声", { corrupt: "audio" });
+            await localPlay("a_h264_fast.mp4", "画面解不了 → 不带声音也放不了、照常报错", { corrupt: "video" });
         } catch (e) { R("中止：" + (e && e.message)); }
         R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
     }

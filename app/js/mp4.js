@@ -155,7 +155,9 @@ var Mp4 = (function () {
         var w = child(b, { p: child0, e: entry.e }, "wave");
         return w ? child(b, w, "esds") : null;
     }
-    function mp4aCodec(b, entry, child0) {
+    /* tr：记下 AudioSpecificConfig 的头几个字节（tr.asc，十六进制）：11-29 一台 Tizen 8 上一部 AAC 24000Hz 的 MP4 一进 init 段就
+     * DECODER_ERROR_NOT_SUPPORTED，分不出是隐式 SBR（HE-AAC）还是别的。不是隐私 */
+    function mp4aCodec(b, entry, child0, tr) {
         var e = esdsOf(b, entry, child0);
         if (!e) { return "mp4a.40.2"; }
         var d = desc(b, e.p + 4);                       // ES_Descriptor
@@ -170,6 +172,7 @@ var Mp4 = (function () {
         if (oti !== 0x40) { return "mp4a." + hex2(oti); }
         var ds = desc(b, dc.p + 13);                    // DecoderSpecificInfo
         if (ds.tag !== 5) { return "mp4a.40.2"; }
+        if (tr) { var hx = ""; for (var i = ds.p; i < Math.min(ds.e, ds.p + 8); i++) { hx += hex2(b[i]); } tr.asc = hx; }
         var aot = b[ds.p] >> 3;
         if (aot === 31) { aot = 32 + (((b[ds.p] & 7) << 3) | (b[ds.p + 1] >> 5)); }
         return "mp4a.40." + aot;
@@ -198,7 +201,7 @@ var Mp4 = (function () {
                 tr.channels = u32(b, entry.p + 40);
             }
             var c0 = entry.p + 28 + (ver === 1 ? 16 : ver === 2 ? 36 : 0);
-            if (t === "mp4a") { tr.codec = mp4aCodec(b, entry, c0); }
+            if (t === "mp4a") { tr.codec = mp4aCodec(b, entry, c0, tr); }
             else if (t === "ac-3" || t === "ec-3") { tr.codec = t; }
             else if (t === "Opus") { tr.codec = "opus"; }
             else if (t === "fLaC") { tr.codec = "flac"; }

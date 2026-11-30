@@ -42,6 +42,10 @@ addExtra('ui/ep1.mp4', { title: '测试剧 第1集', fileName: 'ep1.mp4', durati
 const altOf = (path, w, h) => fs.existsSync(`${ROOT}test/media/${path}`) ? [{ id: 'alt:' + path, w, h, codec: 'h264', size: fs.statSync(`${ROOT}test/media/${path}`).size, path }] : [];
 addExtra('ui/mp4v.mp4', { title: '备选清晰度 原画放不了', fileName: 'mp4v.mp4', duration: 20, width: 640, height: 360, alts: altOf('a_h264_fast.mp4', 640, 360) });
 addExtra('ui/ep1.mp4', { title: '备选清晰度 手动换', fileName: 'ep1b.mp4', duration: 12, width: 640, height: 360, alts: altOf('ui/ep2.mp4', 320, 180) });
+/* 声音解不了（ONLY=mute）：没有备选清晰度，页面里把音频那一路的数据改坏，桌面 Chrome 真的报一次解码错误（11-29 一台 Tizen 8 上
+ * AAC 24000Hz 的 MP4 是这样）；对照那部改坏的是视频那一路 */
+addExtra('ui/ep2.mp4', { title: '声音解不了 测试', fileName: 'mute.mp4', duration: 12, width: 640, height: 360 });
+addExtra('ui/ep1.mp4', { title: '画面解不了 测试', fileName: 'badvideo.mp4', duration: 12, width: 640, height: 360 });
 /* MPEG-TS（ONLY=ts）：同一部放两次（第二次用缓存的头）；1.2.13 存坏的空缓存项也要放得起来 */
 addExtra('ts/h264_aac.ts', { title: 'TS 测试', fileName: 'h264_aac.ts', duration: 60, asFile: true });
 /* 网慢（ONLY=slow）：一部按 150KB/s 给（片子本身约 330KB/s，会一直卡），带一档小得多的备选；一部一个字节都不给 */
@@ -765,6 +769,48 @@ if (process.env.ONLY === 'alt') {
   await hold(13, 900); await sleep(300);
   ok((await menuRows()).some(r => /320x180/.test(r) && /✓/.test(r)), '换完菜单里 320x180 打勾');
   await key(10009); await key(10009); await sleep(800);
+}
+/* ---------- 声音解不了（ONLY=mute 才跑）：出画面前解码出错、没有备选 → 不带声音再开一次放出来了、说一声、记下来、再放直接不带声音；
+ * 对照：画面的数据坏了 → 不带声音也放不了 → 照常报错 ---------- */
+if (process.env.ONLY === 'mute') {
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  /* 第一段媒体数据之后，哪一路（__corrupt = 'audio' / 'video'）的数据换成长度只有 4 的盒子（不到 8，不合法）：MSE 当场解析出错，
+   * 媒体元素报错（全是同一个字节的乱码不行：读出来的长度很大，解析器只会一直等后面的数据） */
+  await page.evaluate(() => {
+    const add = MediaSource.prototype.addSourceBuffer, app = SourceBuffer.prototype.appendBuffer;
+    MediaSource.prototype.addSourceBuffer = function (mime) { const sb = add.call(this, mime); sb.__kind = /^audio/.test(mime) ? 'audio' : 'video'; sb.__n = 0; return sb; };
+    SourceBuffer.prototype.appendBuffer = function (buf) {
+      if (window.__corrupt && this.__kind === window.__corrupt && ++this.__n > 1) { const junk = new Uint8Array(Math.max(64, buf.byteLength || 0)); for (let i = 3; i < junk.length; i += 4) junk[i] = 4; return app.call(this, junk); }
+      return app.call(this, buf);
+    };
+  });
+  const errShown = () => page.evaluate(() => document.getElementById('perr').style.display === 'block');
+  await page.evaluate(() => { window.__corrupt = 'audio'; });
+  await search('声音解不了'); await key(13);
+  let toastAt = '';
+  for (let i = 0; i < 30 && !/声音|sound/.test(toastAt); i++) { await sleep(200); toastAt = (await txt('#toast')) || ''; }
+  await sleep(2500);
+  const t1 = await vt(), r1 = await ring();
+  ok(t1 > 0.5 && !(await errShown()), `声音那一路坏了 → 不带声音放起来了（t=${t1.toFixed(1)}，提示「${toastAt}」）`);
+  ok(/不带声音再开一次，分清是声音（mp4a\.40\.2）还是画面/.test(r1) && /不带声音重开「/.test(r1) && /moov .*不带声音/.test(r1), '日志：不带声音重开，moov 那行写着不带声音');
+  ok(/不带声音放出来了：是声音（mp4a\.40\.2）这台电视解不了/.test(r1) && !/ app: 放不了：/.test(r1), '日志：认定是声音、记下来，没报「放不了」');
+  ok(/moov .*mp4a\.40\.2 \dch 48000Hz（ASC [0-9a-f]{4,}）/.test(r1), 'moov 那行带着 AAC 的配置字节（ASC）');
+  await page.evaluate(() => { window.__corrupt = ''; });
+  await key(10009); await sleep(800);
+  await search('声音解不了'); await key(13); await sleep(3500);
+  const r2 = await ring(), last = r2.split('\n').filter(l => / player: moov /.test(l)).pop() || '';
+  ok((await vt()) > 0.5 && /不带声音/.test(last) && (r2.match(/不带声音再开一次/g) || []).length === 1, '再放一次直接不带声音（不再先带声音试）：' + last.replace(/^.* player: /, '').slice(0, 120));
+  await key(10009); await sleep(800);
+  /* 对照：坏的是画面 */
+  await page.evaluate(() => { window.__corrupt = 'video'; });
+  await search('画面解不了'); await key(13); await sleep(6000);
+  const r3 = await ring();
+  ok(await errShown(), '画面那一路坏了 → 照常报错（错误页）');
+  ok(/不带声音再开一次/.test(r3.split('画面解不了')[1] || r3) && /不带声音也放不了（.*）：不是声音的问题/.test(r3), '日志：不带声音也试了一次，说不是声音的问题');
+  await shot('70-mute-badvideo');
+  await page.evaluate(() => { window.__corrupt = ''; });
+  await key(10009); await sleep(800);
 }
 /* ---------- archive.org 合集当来源（ONLY=ia 才跑，连真的 archive.org）：群里的合集链接问过认成列表 → 来源栏最上面的网页列表
  * 是「Feature Films」→ 网格（封面是 archive.org 180 宽的小图拉大、有的带时长）→ 放第一部 ---------- */

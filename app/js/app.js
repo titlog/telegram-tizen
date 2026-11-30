@@ -1195,7 +1195,7 @@
         else if (phase === "playing") { spin(false); }
         else if (phase === "note") { toast(msg, 5000); }
         else if (phase === "ended") { onEnded(); }
-        else if (phase === "error") { if (!tryAlt(cause)) { showError(msg, known); } }
+        else if (phase === "error") { if (!tryAlt(cause) && !tryMute(cause, msg)) { showError(msg, known); } }
     }
 
     /* ---------- Telegram 转好的清晰度（tg.js 的 altsOf）----------
@@ -1231,6 +1231,24 @@
         R("原画放不了（" + cause + "），改放 Telegram 转好的 " + altName(a));
         toast(T("这台电视放不了原画，改放 Telegram 转好的 {0}", a.w + "x" + a.h), 5000);
         play(it, { reopen: true, startAt: S.startAt || 0, alt: a });
+        return true;
+    }
+    /* ---------- 出画面前解码出错、又没有转好的清晰度：不带声音再开一次 ----------
+     * 11-29 一台 Tizen 8：一部 MP4（avc1.640028 1080p + AAC 24000Hz）一进 init 段就 DECODER_ERROR_NOT_SUPPORTED，没有备选，屏幕上「放不了」。
+     * 同一台几分钟前放成过 avc1.640028 的片子（AAC 44100Hz）——多半是声音（24kHz 的 AAC 常是隐式 SBR 的 HE-AAC），但只此一份、
+     * 分不出来。不带声音开一次就分得开：放出来了 = 声音的问题，照 DTS / FLAC 的做法没声音放、说一声，记下这部片子以后直接这样放；
+     * 还是放不了 = 画面的问题，照常报错。只试一次；本来就没在放声音的不试 */
+    function tryMute(cause, msg) {
+        var it = S.playing;
+        /* 网页链接重开要重新解析（playWeb 不带 opts），只管 Telegram 的原画 */
+        if (!it || it.kind === "web" || S.shown || S.alt || cause !== "decode" || player !== mse) { return false; }
+        if (S.muteTry) { R("不带声音也放不了（" + msg + "）：不是声音的问题"); return false; }
+        var cur = (S.tracks && S.tracks.audio || []).filter(function (a) { return a.current; })[0];
+        if (!cur) { return false; }
+        S.playGen++;          // 带声音那次的 open() 后面再 reject，别让它把错误又报出来
+        S.muteTry = { msg: msg, audio: cur.codec || "" };
+        R("出画面前解码出错（" + msg + "），没有转好的清晰度：不带声音再开一次，分清是声音（" + (cur.codec || "?") + "）还是画面");
+        play(it, { reopen: true, startAt: S.startAt || 0, noAudio: true });
         return true;
     }
     /* 菜单里换清晰度：在当前位置重开（和换音轨一样），记下这部片子的选择（"" = 原画） */
@@ -1305,7 +1323,8 @@
         $("ov-title").textContent = it.title;
         if (!again) { resetSubs(it); }
         showOverlay();
-        spin(true, again ? (opts.alt !== undefined ? T("换清晰度…") : T("换音轨…")) : T("正在打开…"));
+        spin(true, again ? (opts.alt !== undefined ? T("换清晰度…") : opts.noAudio ? T("正在打开…") : T("换音轨…")) : T("正在打开…"));
+        if (!again) { S.muteTry = null; }
         var p = Store.getProgress(it.fileKey);
         var startAt = again ? opts.startAt : p && !p.done && p.t > 20 ? p.t : 0;
         S.startAt = startAt;
@@ -1332,7 +1351,7 @@
         if (!web) {
             /* 类型和扩展名照写（不是隐私）：「不认识的文件格式」那几份上传分不出是 AVI 还是 TS，就差这个 */
             var ext = (/\.([a-z0-9]{2,4})$/i.exec(it.fileName || "") || [])[1], kind = [it.mime || "", ext ? "." + ext : ""].filter(Boolean).join(" ");
-            R((again ? (opts.alt !== undefined ? "换清晰度重开「" : "换音轨重开「") : "播放「") + Diag.priv(it.title) + "」" + fmtSize(it.size) + " " + fmtTime(it.duration) + (it.asFile ? "（文件 " + Diag.priv(it.fileName || it.mime) + "）" : "") +
+            R((again ? (opts.alt !== undefined ? "换清晰度重开「" : opts.noAudio ? "不带声音重开「" : "换音轨重开「") : "播放「") + Diag.priv(it.title) + "」" + fmtSize(it.size) + " " + fmtTime(it.duration) + (it.asFile ? "（文件 " + Diag.priv(it.fileName || it.mime) + "）" : "") +
               (kind ? "，" + kind : "") +
               (startAt ? "，从 " + fmtTime(startAt) + (again ? "" : " 接着放") : "") + (moov ? "，" + (moov.mkv ? "MKV 头" : moov.ts ? "MPEG-TS 头" : moov.bytes ? "moov" : "缓存是空的（1.2.13 存坏的 TS 头），不用；") + (moov.mkv || moov.ts || moov.bytes ? "有缓存" : "") : "") + (opts.audio || pref.audio ? "，音轨 " + (opts.audio || pref.audio) : "") +
               (it.alts && it.alts.length ? "，备选清晰度 " + it.alts.map(altName).join(" / ") : "") +
@@ -1345,6 +1364,8 @@
             exact: again,
             moov: moov,
             audio: opts.audio || pref.audio,
+            /* 不带声音：tryMute 这次指定的，或者这部片子以前这样放成过（只管原画；菜单里挑了音轨的照挑的放） */
+            noAudio: !alt && (!!opts.noAudio || (!opts.audio && !!pref.noAudio)),
             onMoov: function (m) { Store.putMoov(mkey, m); },
             onTracks: function (tr) { if (S.playing === it) { gotTracks(it, tr); } },
             onSub: function (key, pts, dur, data, extra) {
@@ -1361,6 +1382,13 @@
                 S.altAuto = false;
                 Store.setPrefs(it.fileKey, { alt: alt.id });
                 R("改放的 " + altName(alt) + " 放成了：这部片子以后直接放它");
+            }
+            if (S.muteTry) {
+                /* 声音的事还没证实过：传上来，下一份日志看 moov 那行的 ASC 是不是 HE-AAC */
+                Store.setPrefs(it.fileKey, { noAudio: true });
+                R("不带声音放出来了：是声音（" + S.muteTry.audio + "）这台电视解不了，这部片子以后直接不带声音放");
+                Diag.incident("出画面前解码出错，不带声音放出来了：" + S.muteTry.audio + " 解不了（" + S.muteTry.msg + "）");
+                S.muteTry = null;
             }
             spin(false);
             hideOverlaySoon();

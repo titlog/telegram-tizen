@@ -651,9 +651,11 @@ var Player = (function () {
                 return { key: "a:" + tr.id, tr: tr, lang: tr.lang, name: tr.name, codec: tr.codec, channels: tr.channels, ok: ok,
                          why: ok ? "" : tr.unsupported ? tx(tr.unsupported) : tr.tvNo || tx("{0} 电视放不了", tr.codec), isDefault: tr.enabled };
             });
-            var pick = pickAudio(sess.audios, opts.audio), a = pick ? pick.tr : null;
+            /* opts.noAudio：app.js 在出画面前解码出错之后不带声音再开一次（分清是声音还是画面），或者这部片子以前这样放成过 */
+            var pick = opts.noAudio ? null : pickAudio(sess.audios, opts.audio), a = pick ? pick.tr : null;
             sess.audioKey = pick ? pick.key : "";
-            if (!a && sess.audios.length) { notes.push(tx("没有能放的音轨（{0}），没声音", sess.audios.map(function (x) { return x.why; }).join(tx("、")))); }
+            if (opts.noAudio && sess.audios.length) { notes.push(tx("这部片子的声音电视解不了，没声音放")); }
+            else if (!a && sess.audios.length) { notes.push(tx("没有能放的音轨（{0}），没声音", sess.audios.map(function (x) { return x.why; }).join(tx("、")))); }
             addTrack(sess, v, VID);
             if (a) { addTrack(sess, a, AID); }
             /* 片子里的字幕轨（tx3g / wvtt） */
@@ -668,7 +670,7 @@ var Player = (function () {
             sess.moovDone = sess.ready = true;
             R("moov " + mb(m.bytes.length) + (m.cached ? "（缓存）" : m.atHead ? "（开头）" : "（文件尾）") + " " + sess.moovMs + "ms 到手，解析 " + parseMs + "ms：" +
               v.codec + " " + v.width + "x" + v.height + " " + v.n + " 帧 " + (v.keys ? v.keys.length : v.n) + " 关键帧 / " +
-              (a ? a.codec + " " + a.channels + "ch " + a.rate + "Hz" : "无音频") + (sess.audios.length > 1 ? "（" + sess.audios.length + " 条音轨，用 " + sess.audioKey + "）" : "") +
+              (a ? a.codec + " " + a.channels + "ch " + a.rate + "Hz" + (a.asc ? "（ASC " + a.asc + "）" : "") : opts.noAudio && sess.audios.length ? "不带声音" : "无音频") + (sess.audios.length > 1 ? "（" + sess.audios.length + " 条音轨，用 " + sess.audioKey + "）" : "") +
               (sess.subT.length ? "，字幕轨 " + sess.subT.map(function (s) { return s.tr.codec + (s.tr.lang ? "/" + s.tr.lang : ""); }).join(" ") : "") +
               "，" + Math.round(mv.duration / 60) + " 分" + levelNote(v) + (notes.length ? " | " + notes.join("；") : ""));
             if (notes.length) { state("note", notes.join(tx("；"))); }
@@ -797,9 +799,10 @@ var Player = (function () {
                 return { key: "a:" + t.num, mk: t, lang: t.lang, name: t.name, codec: t.codec || t.codecId, channels: t.channels, ok: ok,
                          why: ok ? "" : t.unsupported ? tx(t.unsupported) : t.tvNo || tx("{0} 电视放不了", t.codec || t.codecId), isDefault: t.isDefault };
             });
-            var pick = pickAudio(sess.audios, opts.audio), a = pick ? pick.mk : null;
+            var pick = opts.noAudio ? null : pickAudio(sess.audios, opts.audio), a = pick ? pick.mk : null;
             sess.audioKey = pick ? pick.key : "";
-            if (!a && sess.audios.length) { notes.push(tx("没有能放的音轨（{0}），没声音", sess.audios.map(function (x) { return x.why; }).join(tx("、")))); }
+            if (opts.noAudio && sess.audios.length) { notes.push(tx("这部片子的声音电视解不了，没声音放")); }
+            else if (!a && sess.audios.length) { notes.push(tx("没有能放的音轨（{0}），没声音", sess.audios.map(function (x) { return x.why; }).join(tx("、")))); }
             sess.subsInfo = info.tracks.filter(function (t) { return t.kind === "sub" && !t.unsupported; });
             function trOf(t) { return { kind: t.kind, timescale: info.timescale, stsd: t.stsd, width: t.width, height: t.height, codec: t.codec, mime: t.mime }; }
             var V = addTrack(sess, trOf(v), VID), A = a ? addTrack(sess, trOf(a), AID) : null;
@@ -817,7 +820,7 @@ var Player = (function () {
             sess.lanes[0].win = head;
             sess.moovDone = sess.ready = true;
             R((info.fmt === "ts" ? "MPEG-TS 头" : "MKV 头") + (cached ? "（缓存）" : "") + " " + sess.moovMs + "ms 到手（读头" + (info.fmt === "ts" ? "和尾" : "和 Cues") + " " + ms + "ms" + (info.reads ? "，" + info.reads + " 次请求" : "") + "）：" + v.codec + " " + v.width + "x" + v.height + " / " +
-              (a ? a.codec + " " + a.channels + "ch " + a.rate + "Hz" : "无音频") + (sess.audios.length > 1 ? "（" + sess.audios.length + " 条音轨，用 " + sess.audioKey + "）" : "") +
+              (a ? a.codec + " " + a.channels + "ch " + a.rate + "Hz" + (a.asc ? "（ASC " + a.asc + "）" : "") : opts.noAudio && sess.audios.length ? "不带声音" : "无音频") + (sess.audios.length > 1 ? "（" + sess.audios.length + " 条音轨，用 " + sess.audioKey + "）" : "") +
               (sess.subsInfo.length ? "，字幕轨 " + sess.subsInfo.map(function (t) { return t.codecId + (t.lang ? "/" + t.lang : ""); }).join(" ") : "") +
               "，" + Math.round(info.duration / 60) + " 分" + (info.fmt === "ts" ? "（" + info.pkt + " 字节一包，跳转按码率猜）" : "，Cues " + (info.cues ? info.cues.t.length + " 个" : "没有")) + levelNote(v) +
               (notes.length ? " | " + notes.join("；") : ""));

@@ -244,6 +244,7 @@ var I18n = (function () {
         "视频 {0} 放不了": "Video {0} can't be played",
         "{0} 电视放不了": "The TV can't play {0}",
         "没有能放的音轨（{0}），没声音": "No playable audio track ({0}) — playing without sound",
+        "这部片子的声音电视解不了，没声音放": "The TV can't decode this video's sound — playing without sound",
         "90 秒没出画面": "No picture after 90 seconds",
         "播放器出错": "Player error",
         "没读够（{0}/{1}）": "Short read ({0}/{1})",

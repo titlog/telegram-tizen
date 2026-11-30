@@ -193,6 +193,7 @@ I18n.add("es", {
     "视频 {0} 放不了": "No se puede reproducir video {0}",
     "{0} 电视放不了": "La TV no puede reproducir {0}",
     "没有能放的音轨（{0}），没声音": "No hay pista de audio reproducible ({0}) — se reproduce sin sonido",
+    "这部片子的声音电视解不了，没声音放": "El televisor no puede decodificar el sonido de este video — se reproduce sin sonido",
     "90 秒没出画面": "Sin imagen después de 90 segundos",
     "播放器出错": "Error del reproductor",
     "没读够（{0}/{1}）": "Lectura incompleta ({0}/{1})",
