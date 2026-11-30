@@ -86,13 +86,16 @@ var Mp4 = (function () {
         tr.profileFix = fixAvcProfile(b.subarray(c.p, c.e));
         tr.levelFix = fixAvcLevel(b.subarray(c.p, c.e), tr.width, tr.height);      // 原地改，后面切出来的 stsd 就是改过的
         entry.config = b.slice(c.p, c.e);           // WebCodecs 解单帧要的 description
+        tr.scan = avcScan(entry.config);
         return avcString(t, entry.config);
     }
 
     /* H.264 写的级别比画面小：2026-10-25 一台 Tizen 6.0 放一部 576x1280 60fps 的竖屏片，文件里写的是 Level 1.3（那一级一帧最多
      * 396 个宏块，这片一帧 2880 个），出画面之前就 Player error code=3。桌面 Chrome 软解不看级别，三星的硬件解码器多半按级别分配资源。
      * 帧大小超出写的级别时，把 avcC 和里面 SPS 的 level_idc 改成够用的一级（按 60fps 算；写高了解码器无所谓）。原地改 c（avcC 正文），
-     * 返回 {from, to, mbs}；没改返回 null。[level_idc, 一帧最多宏块, 每秒最多宏块]，H.264 附录 A 表 A-1 */
+     * 返回 {from, to, mbs}；没改返回 null。[level_idc, 一帧最多宏块, 每秒最多宏块]，H.264 附录 A 表 A-1。
+     * **写成 1.0 以下的**（level_idc 0–8：11-30 一台 Tizen 10 上 avc1.4d0003、avc1.640004，WebCodecs 不认、封面帧截不出来）也当写小了；
+     * 9 是 1b 的另一种写法，不动 */
     var AVC_LEVELS = [[10, 99, 1485], [11, 396, 3000], [12, 396, 6000], [13, 396, 11880], [20, 396, 11880], [21, 792, 19800], [22, 1620, 20250],
         [30, 1620, 40500], [31, 3600, 108000], [32, 5120, 216000], [40, 8192, 245760], [41, 8192, 245760], [42, 8704, 522240],
         [50, 22080, 589824], [51, 36864, 983040], [52, 36864, 2073600]];
@@ -100,6 +103,7 @@ var Mp4 = (function () {
         if (!c || c.length < 12 || !w || !h) { return null; }
         var mbs = Math.ceil(w / 16) * Math.ceil(h / 16), have = c[3], cur = null;
         AVC_LEVELS.forEach(function (l) { if (l[0] === have) { cur = l; } });
+        if (!cur && have < 9) { cur = [have, 0, 0]; }
         if (!cur || mbs <= cur[1]) { return null; }        // 不认识的级别不动
         var want = AVC_LEVELS.filter(function (l) { return l[1] >= mbs && l[2] >= mbs * 60; })[0] || AVC_LEVELS[AVC_LEVELS.length - 1];
         c[3] = want[0];
@@ -107,6 +111,77 @@ var Mp4 = (function () {
         if ((c[5] & 0x1f) && (c[8] & 0x1f) === 7) { c[11] = want[0]; }
         return { from: have / 10, to: want[0] / 10, mbs: mbs };
     }
+    /* ---------- H.264 SPS（ts.js 拼 avcC 也用）---------- */
+
+    /* 去掉防竞争字节（00 00 03 → 00 00），解析参数集用 */
+    function unescape(b) {
+        var o = new Uint8Array(b.length), n = 0, z = 0;
+        for (var i = 0; i < b.length; i++) {
+            if (z >= 2 && b[i] === 3) { z = 0; continue; }
+            o[n++] = b[i];
+            z = b[i] === 0 ? z + 1 : 0;
+        }
+        return o.subarray(0, n);
+    }
+    function Br(b) { this.b = b; this.p = 0; }
+    Br.prototype.u = function (n) {
+        var v = 0;
+        for (var i = 0; i < n; i++) { v = v * 2 + (((this.b[this.p >> 3] || 0) >> (7 - (this.p & 7))) & 1); this.p++; }
+        return v;
+    };
+    Br.prototype.ue = function () {
+        var z = 0;
+        while (z < 32 && this.p < this.b.length * 8 && this.u(1) === 0) { z++; }
+        return z ? Math.pow(2, z) - 1 + this.u(z) : 0;
+    };
+    Br.prototype.se = function () { var k = this.ue(); return k & 1 ? (k + 1) / 2 : -k / 2; };
+
+    /* SPS（NAL，带头一个字节）→ 宽高（裁边之后）、是不是隔行（frame_mbs_only_flag = 0：场编码 PAFF，mbaff = 宏块级自适应 MBAFF） */
+    var HIGH = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135];
+    function avcSps(nal) {
+        var br = new Br(unescape(nal.subarray(1))), prof = br.u(8), chroma = 1, i, j;
+        br.u(16); br.ue();
+        if (HIGH.indexOf(prof) >= 0) {
+            chroma = br.ue();
+            if (chroma === 3) { br.u(1); }
+            br.ue(); br.ue(); br.u(1);
+            if (br.u(1)) {
+                for (i = 0; i < (chroma !== 3 ? 8 : 12); i++) {
+                    if (!br.u(1)) { continue; }
+                    for (var last = 8, next = 8, n = i < 6 ? 16 : 64, k = 0; k < n; k++) {
+                        if (next) { next = (last + br.se() + 256) % 256; }
+                        last = next || last;
+                    }
+                }
+            }
+        }
+        br.ue();
+        var poc = br.ue();
+        if (poc === 0) { br.ue(); }
+        else if (poc === 1) { br.u(1); br.se(); br.se(); for (j = Math.min(br.ue(), 255); j > 0; j--) { br.se(); } }   // 标准里最多 255；读歪了的 SPS 这里能读出 40 亿
+        br.ue(); br.u(1);
+        var w = br.ue() + 1, h = br.ue() + 1, fmo = br.u(1), mbaff = 0;
+        if (!fmo) { mbaff = br.u(1); }
+        br.u(1);
+        var cl = 0, cr = 0, ct = 0, cb = 0;
+        if (br.u(1)) { cl = br.ue(); cr = br.ue(); ct = br.ue(); cb = br.ue(); }
+        var cx = chroma === 1 || chroma === 2 ? 2 : 1, cy = (chroma === 1 ? 2 : 1) * (2 - fmo);
+        return { width: w * 16 - cx * (cl + cr), height: (2 - fmo) * h * 16 - cy * (ct + cb), interlaced: !fmo, mbaff: !!mbaff, over: br.p > br.b.length * 8 };
+    }
+    /* avcC 正文里第一个 SPS 说的扫描方式：""（逐行）、"PAFF"、"MBAFF"；读不出返回 "?"。
+     * 11-30 一台 Tizen 10（英国）同一部剧 5 集 avc1.640029 1920x1080 25fps 一进 init 段就 DECODER_ERROR_NOT_SUPPORTED，同一台
+     * 640028 / 4d4029 的 1080p 都放得了 —— 猜是电视台录下来的隔行片子，日志里没有证据：moov 那行带上这个，下一份就知道 */
+    function avcScan(c) {
+        try {
+            if (!c || c.length < 9 || !(c[5] & 0x1f)) { return "?"; }
+            var len = u16(c, 6);
+            if (8 + len > c.length || (c[8] & 0x1f) !== 7) { return "?"; }
+            var s = avcSps(c.subarray(8, 8 + len));
+            if (s.over) { return "?"; }                 // 读过了 SPS 的结尾：没读对，不下结论
+            return s.interlaced ? (s.mbaff ? "MBAFF" : "PAFF") : "";
+        } catch (e) { return "?"; }
+    }
+
     /* avcC 头里的 profile 不是 H.264 有的值：2026-10-26 一台 Tizen 9，一部片子写的是 avc1.000004，isTypeSupported 不认、一下都没试就
      * 「can't be played」；同一台电视上同一个来源的 avc1.4d0004（级别一样写错）放得了。avcC 头这三个字节本来是从 SPS 抄的：照 SPS 的改；
      * SPS 里也不对就写 Main（77）。**SPS 本身不动**：profile_idc 决定 SPS 后面有没有色度那几个字段，改了就解析错了；Main 和 0 是同一套语法。
@@ -409,8 +484,10 @@ var Mp4 = (function () {
         return !!(top && top.type === "moov" && child(b, { p: top.hdr, e: b.length }, "mvex"));
     }
 
-    /* file：整份文件（分段 MP4 才要）。给了就从 moof 拼样本表，拼出来的和普通 MP4 的一模一样，后面拼段、找关键帧、跳转都不用分 */
-    function parseMoov(b, file) {
+    /* file：整份文件（分段 MP4 才要）。给了就从 moof 拼样本表，拼出来的和普通 MP4 的一模一样，后面拼段、找关键帧、跳转都不用分。
+     * headOnly（分段 MP4 边下边拆那条路，frag.js）：只要轨道的样子（编码、stsd、时间刻度、trex 的默认值 tr.trex）；
+     * moov 里自己就带了样本的（ffmpeg 不带 empty_moov 写的：第一段在 moov 的 stbl 里）照样拼出来 */
+    function parseMoov(b, file, headOnly) {
         var moov = { p: 8, e: b.length };
         var top = header(b, 0, 0);
         if (!top || top.type !== "moov") { throw new Error("不是 moov"); }
@@ -420,8 +497,8 @@ var Mp4 = (function () {
         var movieTs = u32(b, mvhd.p + (mv ? 20 : 12));
         var movieDur = mv ? u64(b, mvhd.p + 24) : u32(b, mvhd.p + 16);
         var mvex = child(b, moov, "mvex");
-        if (mvex && !file) { throw new Error("已经是分段 MP4（fragmented），还不支持"); }
-        var moofs = mvex ? children(file, 0, file.length).filter(function (x) { return x.type === "moof"; }) : null;
+        if (mvex && !file && !headOnly) { throw new Error("已经是分段 MP4（fragmented），还不支持"); }
+        var moofs = mvex && file ? children(file, 0, file.length).filter(function (x) { return x.type === "moof"; }) : null;
 
         var tracks = [], perKind = {};
         children(b, moov.p, moov.e).forEach(function (trak) {
@@ -443,15 +520,24 @@ var Mp4 = (function () {
                 name: trackName(b, trak, hdlr)
             };
             describeEntry(b, child(b, stbl, "stsd"), tr);
-            if (mvex) { fragTable(file, moofs, tr, trexOf(b, mvex, tr.id)); } else { sampleTable(b, stbl, tr); }
+            if (mvex && file) { fragTable(file, moofs, tr, trexOf(b, mvex, tr.id)); }
+            else if (mvex) {
+                tr.trex = trexOf(b, mvex, tr.id);
+                var sz = child(b, stbl, "stsz");
+                if (sz && u32(b, sz.p + 8) > 0) { sampleTable(b, stbl, tr); } else { tr.n = 0; tr.end = 0; tr.lastDelta = 0; }
+            } else { sampleTable(b, stbl, tr); }
             /* 音频的 edit list 多是编码器预滚（1024/2112 个样本，20–50ms），表达它要负的显示时间，不值得；只认视频的。 */
             tr.shift = tr.kind === "video" ? editShift(b, trak, movieTs, tr.timescale) : 0;
-            tr.duration = (tr.end - tr.shift) / tr.timescale;
+            tr.duration = Math.max(0, (tr.end - tr.shift) / tr.timescale);
             tracks.push(tr);
         });
         var dur = movieDur / movieTs;
-        if (mvex && !dur) { tracks.forEach(function (t) { dur = Math.max(dur, t.duration); }); }   // 分段的 mvhd 常写 0
-        return { timescale: movieTs, duration: dur, tracks: tracks, fragmented: mvex ? moofs.length : 0 };
+        /* 分段的 mvhd 只管 moov 里自己带的那些样本（常写 0；ffmpeg 不带 empty_moov 的写第一段的 2 秒）：mvex 里有 mehd（整部的时长）用它，
+         * 整份读进来的再看拼出来的样本表；边下边拆的（headOnly）没有 mehd 就是 0，frag.js 自己从文件尾找 */
+        var mehd = mvex ? child(b, mvex, "mehd") : null;
+        if (mehd) { dur = (b[mehd.p] ? u64(b, mehd.p + 4) : u32(b, mehd.p + 4)) / movieTs; }
+        else if (mvex) { dur = 0; if (file) { tracks.forEach(function (t) { dur = Math.max(dur, t.duration); }); } }
+        return { timescale: movieTs, duration: dur, tracks: tracks, fragmented: mvex ? (moofs ? moofs.length : -1) : 0 };
     }
 
     /* trex：这条轨在 moof 里没写时用的默认值 */
@@ -693,6 +779,9 @@ var Mp4 = (function () {
         scanTop: scanTop, parseMoov: parseMoov, isFragmented: isFragmented, initSegment: initSegment, fragment: fragment, fragmentFrames: fragmentFrames, afterLeading: afterLeading,
         sampleAt: sampleAt, keyAtOrBefore: keyAtOrBefore, keyNear: keyNear, pts: pts,
         /* 给 mkv.js 拼 stsd 用的：写盒子的小工具、codecs 字符串 */
-        W: W, box: box, full: full, raw: raw, concat: concat, hex2: hex2, avcString: avcString, hevcString: hevcString, fixAvcLevel: fixAvcLevel, fixAvcProfile: fixAvcProfile
+        W: W, box: box, full: full, raw: raw, concat: concat, hex2: hex2, avcString: avcString, hevcString: hevcString, fixAvcLevel: fixAvcLevel, fixAvcProfile: fixAvcProfile,
+        /* 给 ts.js 解参数集、frag.js 读 moof 用的 */
+        avcSps: avcSps, avcScan: avcScan, Br: Br, unescape: unescape,
+        rd: { u16: u16, u32: u32, i32: i32, u64: u64, i64: i64, type4: type4, header: header, children: children, child: child }
     };
 })();

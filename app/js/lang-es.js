@@ -214,7 +214,6 @@ I18n.add("es", {
     "Apple 无损（ALAC）音频电视解不了": "La TV no puede decodificar audio Apple Lossless (ALAC)",
     "这台电视解不了高度超过 1080 的 H.264 视频（这部是 {0}）": "Esta TV no puede decodificar video H.264 de más de 1080 píxeles de alto (este es de {0})",
     "这台电视解不了 {0} 档的 H.264 视频": "Esta TV no puede decodificar video H.264 con perfil {0}",
-    "超过 {0} MB 的分段 MP4（fragmented）还不支持": "Aún no se admiten archivos MP4 fragmentados de más de {0} MB",
     "分段 MP4 的 moov 不在开头，还不支持": "Aún no se admiten archivos MP4 fragmentados sin la caja moov al inicio",
     "FLAC 音轨电视解不了": "La TV no puede decodificar pistas de audio FLAC",
     "字幕格式 {0} 放不了": "Formato de subtítulos {0} no compatible",

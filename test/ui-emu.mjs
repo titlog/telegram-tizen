@@ -42,6 +42,9 @@ addExtra('ui/ep1.mp4', { title: '测试剧 第1集', fileName: 'ep1.mp4', durati
 const altOf = (path, w, h) => fs.existsSync(`${ROOT}test/media/${path}`) ? [{ id: 'alt:' + path, w, h, codec: 'h264', size: fs.statSync(`${ROOT}test/media/${path}`).size, path }] : [];
 addExtra('ui/mp4v.mp4', { title: '备选清晰度 原画放不了', fileName: 'mp4v.mp4', duration: 20, width: 640, height: 360, alts: altOf('a_h264_fast.mp4', 640, 360) });
 addExtra('ui/ep1.mp4', { title: '备选清晰度 手动换', fileName: 'ep1b.mp4', duration: 12, width: 640, height: 360, alts: altOf('ui/ep2.mp4', 320, 180) });
+/* 转好的那档是超过 64 MB 的分段 MP4（Telegram 转好的就是这样；11-30 一台英国电视上整集的全说「还不支持」）：边下边拆放起来。
+ * frag/long.mp4 的生成命令见 test/check-frag.mjs 头 */
+addExtra('ui/mp4v.mp4', { title: '备选清晰度 大的分段', fileName: 'mp4v_big.mp4', duration: 7200, width: 640, height: 360, alts: altOf('frag/long.mp4', 160, 90) });
 /* 声音解不了（ONLY=mute）：没有备选清晰度，页面里把音频那一路的数据改坏，桌面 Chrome 真的报一次解码错误（11-29 一台 Tizen 8 上
  * AAC 24000Hz 的 MP4 是这样）；对照那部改坏的是视频那一路 */
 addExtra('ui/ep2.mp4', { title: '声音解不了 测试', fileName: 'mute.mp4', duration: 12, width: 640, height: 360 });
@@ -769,6 +772,16 @@ if (process.env.ONLY === 'alt') {
   await hold(13, 900); await sleep(300);
   ok((await menuRows()).some(r => /320x180/.test(r) && /✓/.test(r)), '换完菜单里 320x180 打勾');
   await key(10009); await key(10009); await sleep(800);
+  /* 转好的那档是 250MB 的分段 MP4：边下边拆 */
+  if (fs.existsSync(`${ROOT}test/media/frag/long.mp4`)) {
+    await search('大的分段'); await key(13);
+    let t4 = 0;
+    for (let i = 0; i < 60 && t4 < 1; i++) { await sleep(250); t4 = await vt(); }
+    const r4 = await ring();
+    ok(t4 >= 1 && /改放 Telegram 转好的 160x90 h264/.test(r4) && /分段 MP4 头 .*到手/.test(r4) && /放成了/.test(r4) && !/ app: 放不了：/.test(r4),
+      `原画放不了 → 改放 250MB 的分段 MP4，边下边拆放起来（t=${t4.toFixed(1)}）：` + (r4.split('\n').filter(l => /分段 MP4 头/.test(l)).pop() || '').replace(/^.* player: /, '').slice(0, 140));
+    await key(10009); await sleep(800);
+  } else { console.log('  （没有 test/media/frag/long.mp4，跳过大的分段 MP4）'); }
 }
 /* ---------- 声音解不了（ONLY=mute 才跑）：出画面前解码出错、没有备选 → 不带声音再开一次放出来了、说一声、记下来、再放直接不带声音；
  * 对照：画面的数据坏了 → 不带声音也放不了 → 照常报错 ---------- */

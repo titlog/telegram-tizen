@@ -334,7 +334,7 @@ var Mkv = (function () {
             if (id === "V_MPEG4/ISO/AVC" && cp && cp.length > 6) {
                 t.profileFix = Mp4.fixAvcProfile(cp);                       // profile 写成 0 这种的照 SPS 改（见 mp4.js）
                 t.levelFix = Mp4.fixAvcLevel(cp, t.width, t.height);       // 级别写小了改够（见 mp4.js），原地改 CodecPrivate
-                t.config = cp; t.codec = Mp4.avcString("avc1", cp);
+                t.config = cp; t.codec = Mp4.avcString("avc1", cp); t.scan = Mp4.avcScan(cp);
                 t.stsd = visual("avc1", t, Mp4.box("avcC", cp));
             } else if (id === "V_MPEGH/ISO/HEVC" && cp && cp.length > 22) {
                 /* hvcC 里带了参数集就是 hvc1，没带（参数集在码流里）就得写 hev1 */

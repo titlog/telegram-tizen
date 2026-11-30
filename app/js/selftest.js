@@ -272,6 +272,17 @@
             var ok = await until(playing(1), 30000);
             check(what, !!ok && (!expect.corrupt || /声音|sound|sonido|som/.test(txt("toast")) && incidents.some(function (r) { return /不带声音放出来了/.test(r); })),
                   ok ? (Date.now() - t0) + "ms 走起来，" + vid().videoWidth + "x" + vid().videoHeight + "，提示「" + txt("toast") + "」" + (expect.corrupt ? "，出事 " + incidents.length + " 次：" + incidents.join(" / ") : "") : "30 秒没走起来：" + stateNow());
+            if (ok && expect.jump) {
+                /* 往后跳到一半（没下载到的地方）：落到目标附近、走起来。大的分段 MP4 照索引 / 按码率猜，TS 按码率猜 ——
+                 * 起点要等第一个关键帧拆出来，1.2.16 以前这时下载按旧播放头算「前方够了」，一个字节都不读（11-30 桌面发现） */
+                var to = vid().duration * expect.jump, tj = Date.now();
+                window.__app.seekTo(to);
+                var at = await until(function () { var v = vid(), t = v.currentTime; return Math.abs(t - to) < 15 && !v.paused && !v.seeking && v.readyState >= 3 ? t : null; }, 30000);
+                if (at) { await wait(1500); }
+                var walked = at ? vid().currentTime - at : 0;
+                check(what.replace(/放起来.*$/, "") + "：跳到一半，落到附近、接着放", !!at && walked > 0.8,
+                      at ? (Date.now() - tj) + "ms 落在 " + at.toFixed(1) + "（目标 " + to.toFixed(1) + "），之后 1.5 秒走了 " + walked.toFixed(1) + " 秒" : "30 秒没落到：" + stateNow());
+            }
             if (ok && expect.pause) {
                 /* 暂停 6 秒再接着放（11-21 一台 Tizen 5.5：暂停几分钟再放，画面不走、20 秒后监视重开才好）：接着放 3 秒内播放头要走。
                  * 日志里那行「接着放（暂停了…）」写着按下时、2 秒后的 readyState 和各轨缓冲 */
@@ -319,6 +330,11 @@
              * 蓝光的 M2TS（192 字节一包、AAC 写成私有流）：test/check-ts.mjs 头上那几条 */
             await localPlay("t_ts_as.mp4", "标成 MP4 的 MPEG-TS 放起来（ts.js）");
             await localPlay("ts/h264_aac.m2ts", "蓝光 M2TS（192 字节一包）放起来");
+            /* 超过 64 MB 的分段 MP4（Telegram 转好的那几档；11-30 起边下边拆，frag.js）：有 mfra 索引的、没有索引按码率猜的；
+             * 两小时的 TS 往后跳一大截（以前不读）。生成命令：test/check-frag.mjs 头；long.ts = ffmpeg -i e_long_2h.mp4 -c copy -f mpegts */
+            await localPlay("frag/long.mp4", "250MB 的分段 MP4 边下边拆放起来（有 mfra）", { jump: 0.5 });
+            await localPlay("frag/long_notrail.mp4", "250MB 的分段 MP4 边下边拆放起来（没有索引）", { jump: 0.5 });
+            await localPlay("ts/long.ts", "两小时的 TS 放起来", { jump: 0.5 });
             await webPlay("Sita_Sings_the_Blues", true);
             await webPlay("TheGeneral1926", false);
             await sintel();

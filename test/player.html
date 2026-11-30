@@ -6,6 +6,7 @@
 <script src="../app/js/mp4.js"></script>
 <script src="../app/js/mkv.js"></script>
 <script src="../app/js/ts.js"></script>
+<script src="../app/js/frag.js"></script>
 <script src="../app/js/player.js"></script>
 <script>
 /* 桌面测试台：HTTP Range 当数据源，跑一套固定的动作，每步报一行（console，run.mjs 收）。
@@ -17,7 +18,8 @@
  *   resume=ms 出画面后暂停这么久再接着放：要有「接着放（暂停了…）」那行
  *   ref=1     第一个请求报 FILE_REFERENCE_EXPIRED、数据源已经换好了引用（tg.js 标 freshRef）：要「马上」接着取，不等 2 秒
  *   TS 冒充 MP4：f=media/t_ts_as.mp4（生成命令见 app/js/selftest.js 里那一步）
- *             11-29 起要放得出来（ts.js）；整部的 TS 用 f=media/ts/h264_aac.ts（生成方法见 test/check-ts.mjs 头）*/
+ *             11-29 起要放得出来（ts.js）；整部的 TS 用 f=media/ts/h264_aac.ts（生成方法见 test/check-ts.mjs 头）
+ *   fragmax=MB  分段 MP4 超过这么大就边下边拆（frag.js；默认 64）；hint=秒 当 Telegram 说的时长（测试片见 test/check-frag.mjs 头）*/
 var q = new URLSearchParams(location.search);
 var video = document.getElementById("v");
 function R(s) { console.log("P: " + s); }
@@ -62,6 +64,19 @@ async function waitMoving(from, ms) {
     }
     return -1;
 }
+/* 跳转之后：播放头落到目标附近（near 秒以内）、并且在走。按码率猜 / 照索引跳的，起点要等第一个关键帧拆出来，之前播放头还在原处 */
+async function waitLanded(target, near, ms, from) {
+    var t0 = performance.now(), at = -1;
+    while (performance.now() - t0 < ms) {
+        var t = video.currentTime;
+        if (Math.abs(t - target) <= near && Math.abs(t - from) > 1) {
+            if (at < 0) { at = t; }
+            if (!video.paused && t > at + 0.04) { return Math.round(performance.now() - t0); }
+        } else { at = -1; }
+        await sleep(20);
+    }
+    return -1;
+}
 
 (async function () {
     var url = q.get("f");
@@ -83,6 +98,8 @@ async function waitMoving(from, ms) {
     var errs = 0;
     window.addEventListener("error", function (e) { errs++; R("js 错误 " + e.message); });
     var opts = { startAt: +(q.get("start") || 0) };
+    if (q.get("fragmax")) { opts.fragMax = +q.get("fragmax") * 1048576; }
+    if (q.get("hint")) { opts.durationHint = +q.get("hint"); }
     if (q.get("fatal")) {
         /* 出画面之前：媒体元素报错（播放器 fatal）、MediaSource 跟着被摘掉（电视上解码出错时就是这样） */
         opts.onTracks = function () { setTimeout(function () { video.dispatchEvent(new Event("error")); video.removeAttribute("src"); video.load(); }, 0); };
@@ -122,17 +139,18 @@ async function waitMoving(from, ms) {
     }
 
     var dur = p.duration();
-    var steps = [["快进 +10", function () { p.seek(video.currentTime + 10, 1); }],
-                 ["跳到一半", function () { p.seek(dur * 0.5, 0); }],
-                 ["跳到四分之一", function () { p.seek(dur * 0.25, 0); }],
-                 ["快退 -10", function () { p.seek(video.currentTime - 10, -1); }]];
+    /* 每步：怎么跳、目标、落在目标多少秒以内算到了（关键帧隔得远的片子跳不准，near 给宽一点） */
+    var near = +(q.get("near") || 12);
+    var steps = [["快进 +10", function (t) { return t + 10; }, 1],
+                 ["跳到一半", function () { return dur * 0.5; }, 0],
+                 ["跳到四分之一", function () { return dur * 0.25; }, 0],
+                 ["快退 -10", function (t) { return t - 10; }, -1]];
     for (var i = 0; i < steps.length; i++) {
-        var from = video.currentTime;
-        steps[i][1]();
-        await sleep(30);
-        var target = video.currentTime;
-        var ms = await waitMoving(target, 15000);
-        R("RESULT " + steps[i][0] + "：" + from.toFixed(1) + " → " + target.toFixed(2) + "，动起来 " + ms + "ms 各轨 " + p.debug());
+        var from = video.currentTime, target = steps[i][1](from);
+        p.seek(target, steps[i][2]);
+        var ms = await waitLanded(Math.max(0, target), near, 20000, from);
+        R("RESULT " + steps[i][0] + "：" + from.toFixed(1) + " → 目标 " + target.toFixed(1) + "，落在 " + video.currentTime.toFixed(2) + "，动起来 " + ms + "ms 各轨 " + p.debug());
+        if (ms < 0) { R("RESULT ✗ " + steps[i][0] + " 20 秒没落到目标附近"); }
         await sleep(1500);
     }
     /* 跳到末尾前 4 秒，看能不能播完 */

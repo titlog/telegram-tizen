@@ -15,6 +15,7 @@ app/js/player.js  播放引擎：MediaSource + 音视频两个 SourceBuffer，�
 app/js/mp4.js     自己写的渐进式 MP4 → fMP4：样本表 TypedArray、二分找关键帧、拼 moof+mdat（替掉了 mp4box）；也认 tx3g 字幕轨
 app/js/mkv.js     自己写的 MKV / WebM：读头和 Cues、按 Cluster 顺序拆块、算解码时间，交给 Mp4.fragmentFrames
 app/js/ts.js      自己写的 MPEG-TS / M2TS：和 mkv.js 同一套接口（读头和尾、拼 PES 拆帧、按码率猜跳转位置），播放器走 MKV 那条路
+app/js/frag.js    超过 64 MB 的分段 MP4（Telegram 转好的那几档）边下边拆：同一套接口，moof 到手就拆；跳转照 mfra / sidx、放过的 moof、按码率猜
 app/js/music.js   放歌：整首下下来做成 blob 给 <audio>、队列、预先下下一首、放不起来跳过
 app/js/flac.js    FLAC 软件解码（电视解不了 FLAC）：后台线程里边下边解成 16 位 PCM，拼 WAV
 app/js/accounts.js  多账号：每个账号一个会话库（tg-session、tg-session-2…），每人一份的本地记录（scope），切换 = 重新加载
@@ -44,6 +45,7 @@ tools/collect.mjs 日志收集，:8097（抖音 :8098、bilibili :8099）
 test/check.mjs    mp4.js 离线校验（对照 ffprobe，拼出来的 fMP4 交给 ffmpeg 解码）
 test/compat.mjs   compat.js 在没有那些 API 的假引擎上补得对不对（deploy / release 卡着）
 test/check-ts.mjs   ts.js 离线校验（测试片 test/media/ts/，生成命令在文件头；对照 ffprobe，拼出来的 fMP4 交给 ffmpeg 解）
+test/check-frag.mjs frag.js 离线校验（测试片 test/media/frag/，生成命令在文件头；三种跳转、跳过去解码时间接得上）
 test/check-mkv.mjs  mkv.js 离线校验（测试片 test/media/mkv/，生成命令在文件头；要 ffmpeg + mkvtoolnix）
 test/check-flac.mjs flac.js 离线校验（13 种 FLAC，PCM 和 ffmpeg 逐字节比）
 test/legacy-bigint.mjs  build/legacy/jsbi-bigint.js 对着原生 BigInt 随机对拍（deploy / release 卡着）
@@ -72,6 +74,7 @@ node test/check.mjs test/media/*.mp4             # 改 mp4.js 之后（测试片
 node test/check-mkv.mjs test/media/mkv/*.mkv test/media/mkv/*.webm   # 改 mkv.js 之后
 node test/check-flac.mjs                         # 改 flac.js 之后
 node test/check-ts.mjs test/media/ts/*           # 改 ts.js（或 mkv.js 导出给它的那几个函数）之后
+node test/check-frag.mjs test/media/frag/*.mp4   # 改 frag.js（或 mp4.js 的 parseMoov / rd）之后
 node test/check-subs.mjs                         # 改 subs.js 之后
 node test/i18n.mjs                               # 改了界面上的字之后
 node test/compat.mjs                             # 改 build/src/compat.js 之后（deploy 也跑）
@@ -104,8 +107,10 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   [docs/多账号.md](docs/多账号.md)
 - **播放引擎**：自己写的 MP4 / MKV 解析 + MSE；按秒背压；音视频隔得远就分两路读；**三星的 MSE 不跨空档**，起点要落在音视频都有的地方；
   open GOP 跳转丢前导帧、先清缓冲再挪播放头；H.264 级别写小了改够、avcC 的 profile 写成 0 照 SPS 改；MKV 结尾 `ended` 不一定来；
-  **高过 1088 的 H.264 在 Tizen 5.5 / 6.0 上解不了**（说清楚、不当出事）；10 位的 H.264（High 10）、开头就没有能放的视频轨、分段 MP4
-  也说清楚、不当出事；**分段 MP4 64 MB 以内整份读进来、从 moof 拼样本表**（`parseMoov(moov, 整份)`）。**声音条目进 init 段前改成 ISO 写法**（QuickTime 的 `wave`、Opus 声道数和 `dOps` 对不上，电视的解析器都拒，`isoAudio()`）；
+  **高过 1088 的 H.264 在 Tizen 5.5 / 6.0 上解不了**（说清楚、不当出事）；10 位的 H.264（High 10）、开头就没有能放的视频轨
+  也说清楚、不当出事；**分段 MP4 64 MB 以内整份读进来、从 moof 拼样本表**（`parseMoov(moov, 整份)`），**更大的边下边拆**（frag.js，走 MKV 那条路；
+  丢前导帧时关键帧的时长要撑过去，不然 MSE 丢到下一个关键帧）。**跳转后起点还没定（needStart）时下载从跳转目标算前方**（`playhead()`；1.2.16 以前
+  TS、没有 Cues 的 MKV 往后跳超过 60 秒一个字节都不读）。H.264 隔行的在 moov 那行写「隔行（PAFF / MBAFF）」。**声音条目进 init 段前改成 ISO 写法**（QuickTime 的 `wave`、Opus 声道数和 `dOps` 对不上，电视的解析器都拒，`isoAudio()`）；
   视频条目去掉 QuickTime 的 `fiel` / `chrm`（`isoVideo()`，没证实是 Tizen 5.5 拒 init 段的原因）。**标成 MP4 的 MPEG-TS** 说清楚、不当出事（不放）。
   **出画面前解码出错、又没有转好的清晰度：不带声音再开一次**（`tryMute`，11-30）：放出来了 = 声音的问题，没声音放、说一声、记进偏好（`noAudio`）、当出事传一次；
   还是不行 = 画面的问题，照常报错。moov 那行带 AAC 的 ASC 字节（24kHz 的是不是 HE-AAC 还没证实）。

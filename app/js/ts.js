@@ -125,61 +125,8 @@ var Ts = (function () {
         return out;
     }
     function nalType(nal, hevc) { return hevc ? (nal[0] >> 1) & 63 : nal[0] & 31; }
-    /* 去掉防竞争字节（00 00 03 → 00 00），解析参数集用 */
-    function unescape(b) {
-        var o = new Uint8Array(b.length), n = 0, z = 0;
-        for (var i = 0; i < b.length; i++) {
-            if (z >= 2 && b[i] === 3) { z = 0; continue; }
-            o[n++] = b[i];
-            z = b[i] === 0 ? z + 1 : 0;
-        }
-        return o.subarray(0, n);
-    }
-    function Br(b) { this.b = b; this.p = 0; }
-    Br.prototype.u = function (n) {
-        var v = 0;
-        for (var i = 0; i < n; i++) { v = v * 2 + (((this.b[this.p >> 3] || 0) >> (7 - (this.p & 7))) & 1); this.p++; }
-        return v;
-    };
-    Br.prototype.ue = function () {
-        var z = 0;
-        while (z < 32 && this.p < this.b.length * 8 && this.u(1) === 0) { z++; }
-        return z ? Math.pow(2, z) - 1 + this.u(z) : 0;
-    };
-    Br.prototype.se = function () { var k = this.ue(); return k & 1 ? (k + 1) / 2 : -k / 2; };
-
-    /* H.264 SPS → 宽高（裁边之后） */
-    var HIGH = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135];
-    function avcSps(nal) {
-        var br = new Br(unescape(nal.subarray(1))), prof = br.u(8), chroma = 1, i, j;
-        br.u(16); br.ue();
-        if (HIGH.indexOf(prof) >= 0) {
-            chroma = br.ue();
-            if (chroma === 3) { br.u(1); }
-            br.ue(); br.ue(); br.u(1);
-            if (br.u(1)) {
-                for (i = 0; i < (chroma !== 3 ? 8 : 12); i++) {
-                    if (!br.u(1)) { continue; }
-                    for (var last = 8, next = 8, n = i < 6 ? 16 : 64, k = 0; k < n; k++) {
-                        if (next) { next = (last + br.se() + 256) % 256; }
-                        last = next || last;
-                    }
-                }
-            }
-        }
-        br.ue();
-        var poc = br.ue();
-        if (poc === 0) { br.ue(); }
-        else if (poc === 1) { br.u(1); br.se(); br.se(); for (j = br.ue(); j > 0; j--) { br.se(); } }
-        br.ue(); br.u(1);
-        var w = br.ue() + 1, h = br.ue() + 1, fmo = br.u(1);
-        if (!fmo) { br.u(1); }
-        br.u(1);
-        var cl = 0, cr = 0, ct = 0, cb = 0;
-        if (br.u(1)) { cl = br.ue(); cr = br.ue(); ct = br.ue(); cb = br.ue(); }
-        var cx = chroma === 1 || chroma === 2 ? 2 : 1, cy = (chroma === 1 ? 2 : 1) * (2 - fmo);
-        return { width: w * 16 - cx * (cl + cr), height: (2 - fmo) * h * 16 - cy * (ct + cb) };
-    }
+    /* 去掉防竞争字节、按位读、H.264 SPS → 宽高：在 mp4.js（MP4 那边要看 SPS 是不是隔行） */
+    var unescape = Mp4.unescape, Br = Mp4.Br, avcSps = Mp4.avcSps;
     function avcC(spss, ppss) {
         var n = 7, p = 0, s = spss[0];
         spss.concat(ppss).forEach(function (x) { n += 2 + x.length; });
@@ -246,7 +193,7 @@ var Ts = (function () {
             var cfg = avcC(ps.sps, ps.pps);
             t.profileFix = Mp4.fixAvcProfile(cfg);
             t.levelFix = Mp4.fixAvcLevel(cfg, t.width, t.height);
-            t.config = cfg; t.codec = Mp4.avcString("avc1", cfg);
+            t.config = cfg; t.codec = Mp4.avcString("avc1", cfg); t.scan = Mp4.avcScan(cfg);
             t.stsd = E.visual("avc1", t, Mp4.box("avcC", cfg));
         } else {
             if (!ps.vps.length || !ps.sps.length || !ps.pps.length) { return false; }

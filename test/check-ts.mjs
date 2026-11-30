@@ -12,7 +12,8 @@
  *   ffmpeg -i $M/a_h264_fast.mp4 -c copy -f mpegts -output_ts_offset 95440 wrap.ts                 3.7 秒处 33 位时间戳绕回 0
  *   ffmpeg -t 30 -i $M/a_h264_fast.mp4 -c:v libx264 -preset veryfast -bf 3 -x264-params open-gop=1:keyint=48:min-keyint=48:scenecut=0 \
  *     -c:a copy -f mpegts opengop.ts                                                               open GOP（关键帧不是 IDR，靠随机访问标记）
- *   ffmpeg -t 10 -i $M/a_h264_fast.mp4 -c:v mpeg2video -c:a mp2 -f mpegts mpeg2.ts                MPEG-2 视频：说放不了 */
+ *   ffmpeg -t 10 -i $M/a_h264_fast.mp4 -c:v mpeg2video -c:a mp2 -f mpegts mpeg2.ts                MPEG-2 视频：说放不了
+ *   ffmpeg -i $M/e_long_2h.mp4 -c copy -f mpegts long.ts                                         两小时（往后跳一大截，deploy.sh --samples 用） */
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
@@ -167,7 +168,7 @@ for (const file of process.argv.slice(2)) {
   else {
     const kt = (f0.dts + f0.cto) / K;
     console.log(`  跳到 ${sec.toFixed(1)}s：猜 @${(pos / 1048576).toFixed(1)}MB，第一个关键帧 ${kt.toFixed(2)}s，音频从 ${a0 ? (a0.dts / K).toFixed(2) + 's' : '-'}`);
-    if (Math.abs(kt - sec) > 8) fail('猜得太远');
+    if (Math.abs(kt - sec) > Math.max(8, 1.5 * info.duration / Math.max(1, pkeys))) fail('猜得太远');     // 关键帧隔得远的（long.ts 10 秒一个）放宽
     if (a0 && a0.dts / K < kt - 0.11) fail('音频比关键帧早');
   }
   /* 封面 */

@@ -1366,6 +1366,8 @@
             audio: opts.audio || pref.audio,
             /* 不带声音：tryMute 这次指定的，或者这部片子以前这样放成过（只管原画；菜单里挑了音轨的照挑的放） */
             noAudio: !alt && (!!opts.noAudio || (!opts.audio && !!pref.noAudio)),
+            /* Telegram 说的时长：大的分段 MP4 文件里哪儿都找不到时长时用（frag.js） */
+            durationHint: it.duration || 0,
             onMoov: function (m) { Store.putMoov(mkey, m); },
             onTracks: function (tr) { if (S.playing === it) { gotTracks(it, tr); } },
             onSub: function (key, pts, dur, data, extra) {
@@ -2247,6 +2249,7 @@
 
     /* 给自测（js/selftest.js）读的 */
     window.__app = { screen: function () { return S.screen; }, openOpts: openOpts, play: play,      // selftest.js 用
+                     seekTo: function (t) { player.seek(t, 0); },
                      music: function () { return { item: S.mu.item, index: music.index(), count: music.list().length, time: music.time(), paused: music.paused() }; },
                      playMusic: function (list, i) { playMusic(list[i], list); }, stopMusic: function () { stopMusic("自测"); } };
 
