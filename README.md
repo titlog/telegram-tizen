@@ -4,14 +4,14 @@
 
 A player for the videos in your Telegram groups and channels, on Samsung Tizen TVs. Sign in by scanning a QR
 code with your phone; the groups and channels that contain videos are on the left, a grid of their videos on the
-right, and the remote plays them. It streams while it downloads, so a multi-gigabyte film starts in seconds and
-you can seek anywhere. The TV talks to Telegram directly: **there is no server, and your session never leaves
-the set.**
+right, and the remote plays them. It plays while it downloads, so a multi-gigabyte film starts in seconds and
+you can jump anywhere in it. The TV connects to Telegram directly, with no server in between, and your session
+stays on the TV.
 
-The everyday use it was built for: find a film on your phone, forward it to a group of your own, and play it on
-the TV. Everything Telegram can play on a phone — MP4s sent as videos, MKVs and MP4s sent as files, links to
-`.m3u8` streams — plays here. **It is not screen mirroring:** the TV fetches the original file itself, so you get
-the original picture quality, and your phone is free as soon as the message is sent.
+A typical use: find a film on your phone, forward it to a group of your own, and play it on the TV. MP4s sent as
+videos, MKVs and MP4s sent as files, and links to `.m3u8` streams all play. This isn't screen mirroring: the TV
+downloads the original file itself, so the picture is as good as the original, and you can put your phone down
+once the message is sent.
 
 > **The interface is in English, Spanish, Portuguese or Chinese.** It follows the TV's system language — Spanish,
 > Portuguese or Chinese if the TV is set to one of those, English otherwise — and the last entry of the source list
@@ -46,11 +46,11 @@ the original picture quality, and your phone is free as soon as the message is s
 
 ## What it does
 
-- **QR sign-in** with [mtcute](https://github.com/mtcute/mtcute), which runs in a worker so the interface never
-  stutters while data arrives. The session survives reinstalling the app. Two-step verification passwords are
+- **QR sign-in** with [mtcute](https://github.com/mtcute/mtcute), which runs in a worker so the interface stays
+  responsive while data arrives. The session is kept when you reinstall the app. Two-step verification passwords are
   supported.
-- **Source list** of only the chats that actually contain videos. It opens straight into the chat you used last and
-  remembers how far you got in every video.
+- **Source list**: only the chats that contain videos. The app opens on the chat you used last and remembers how
+  far you got in every video.
 - **Hand-written MP4, MKV and MPEG-TS parsers feeding Media Source Extensions.** Measured on the TV: a 2.6 GB, 3 h 39 min
   film shows its first frame in 5.8 s, and a jump to a part that is not downloaded yet plays in 0.6 s. Files whose
   audio and video are stored far apart (some 4K releases) are read along two paths so resuming does not have to
@@ -156,8 +156,8 @@ buffer. The TV connects to Telegram over WebSocket (`*.web.telegram.org`); there
 
 ## Install
 
-Samsung's store does not accept third-party clients, so this is sideloaded. **It only has to be done once**; after
-that the app opens from the TV like any other. Two ways:
+Samsung's store does not accept third-party clients, so this is sideloaded. **You only do this once**; after
+that the app opens from the TV like any other. There are two ways:
 
 | | Release package (recommended) | From source |
 |---|---|---|
@@ -168,8 +168,8 @@ that the app opens from the TV like any other. Two ways:
 **Both start with this:** enable Developer Mode on the TV — on the Apps screen type `12345` on the remote, switch it on,
 set Host PC IP to the computer or phone you install from — then **power-cycle the set** (unplug it).
 
-Both ways also need a Samsung account (free to create): the first install asks you to sign in, to get this TV
-a certificate, and that is all.
+Both ways also need a Samsung account (free to create): the first install asks you to sign in to get this TV
+a certificate, and after that you don't need it again.
 
 ### Release package
 
@@ -243,8 +243,8 @@ node tools/collect.mjs       # terminal 1: receives the TV's logs on port 8097
 zsh tools/deploy.sh          # terminal 2
 ```
 
-Web Inspector does not open on retail sets, so the app reports what it does to the collector — start-up times,
-codecs, track lists, every seek and stall.
+Web Inspector doesn't open on retail TVs, so the app sends its logs to the collector: start-up times, codecs,
+track lists, every seek and stall.
 
 Desktop tests live in `test/` and need Playwright and ffmpeg; the test files are generated with ffmpeg (and
 mkvtoolnix for the MKV set), with the commands at the top of each script:
@@ -263,7 +263,7 @@ mkvtoolnix for the MKV set), with the commands at the top of each script:
 | `ui-emu.mjs` | the whole interface with fake data, driven by key presses, with screenshots (`UILANG=en` for English, `ONLY=lang` for Spanish and Portuguese) |
 | `readme-shots.mjs` | retakes the screenshots above (`UILANG=en` for these, without it the Chinese set) |
 
-Conclusions and how to debug are in [`CLAUDE.md`](CLAUDE.md); the story behind each one, with measurements, is in
+Conclusions and how to debug are in [`CLAUDE.md`](CLAUDE.md); the background and measurements for each are in
 [`docs/`](docs/) by topic (both in Chinese).
 
 ## Layout
@@ -293,8 +293,8 @@ spike/            feasibility probes and engine measurements, not packaged
 test/             desktop tests
 tools/            deploy, release package (release.sh), self-update (update-*.mjs), log collector
 update/           the self-update's signed manifest and bundle
-CLAUDE.md         conclusions, rules, and how to debug on a retail set
-docs/             the story and measurements behind each finding, by topic; README screenshots
+CLAUDE.md         current conclusions, rules, and how to debug on a retail TV
+docs/             background and measurements for each finding, by topic; README screenshots
 ```
 
 ## Licence
