@@ -8,10 +8,11 @@
  * 1.1.2 上这里 boot() 停住、二维码不再换（2026-10-23 一台别人的电视：「启动出错 signal is aborted without reason」）。
  *
  * --samples：README「拿什么试」那几部片（见 samplesRun），加上 test/media 里两部声音条目要改写的测试片（先开 RATE=0 LAT=0 node test/serve.mjs）。
+ * --wakeupdate：睡了半小时以上醒来、有下好的版本，停在主页就当场重新加载换上（见 wakeRun；要 TG_UPDATE_MANIFEST 指着本机的更新源）。
  * 派发和遥控器一样的 keydown。最后一行 SELFTEST: 结束，全部通过 / N 步失败。⚠️ 测完马上 zsh tools/deploy.sh 装回正常构建。 */
 (function () {
     "use strict";
-    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy"].indexOf(SELFTEST) < 0) { return; }
+    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate"].indexOf(SELFTEST) < 0) { return; }
 
     var fails = 0, steps = 0;
     function R(s) { Log.report("SELFTEST", s); }
@@ -612,5 +613,38 @@
         }
     }
 
-    setTimeout(SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
+    /* --wakeupdate（2026-12-01）：update.js 的 applyNow、app.js 的 Update.onWake。两轮页面加载，靠 localStorage 接上：第一轮到主页、
+     * 查到测试版本、把门槛临时降到一分钟，等着被切到后台一分多钟再切回来（用 tizen run 开别的应用、再开回这个）—— 走的是电视上真的
+     * visibilitychange；第二轮说跑的是哪一版。放片子时醒来、退出播放才换的那条在桌面上测（ONLY=wake node test/ui-emu.mjs）。 */
+    function wakeRun() {
+        var K = "st.wakeupdate", was = null;
+        try { was = JSON.parse(localStorage.getItem(K)); } catch (e) {}
+        if (was && !(Date.now() - was.at < 600000)) { was = null; }     // 上一次没跑完留下的
+        function end() { R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）"); }
+        function home() { return window.__app.screen() === "home"; }
+        if (was && was.expect) {
+            try { localStorage.removeItem(K); } catch (e) {}
+            var running = Boot.info().running;
+            check("切回来之后重新加载了，跑的是下好的 " + was.expect, running === was.expect, "跑的是 " + running);
+            return until(home, 60000).then(function (ok) { check("重新加载之后回到主页", !!ok, "现在是 " + window.__app.screen()); end(); });
+        }
+        R("开始");
+        return until(home, 60000).then(function (ok) {
+            check("到了主页", !!ok, "现在是 " + window.__app.screen());
+            return new Promise(function (r) { Update.check(r); });
+        }).then(function (r) {
+            var v = Update.pending();
+            check("查到测试版本、下好了", !!v, r + " → 等着换上的 " + (v || "（没有）"));
+            if (!v) { throw new Error("没有下好的版本"); }
+            Update.RELOAD_AWAY = 60000;
+            /* 分得开「切回来、醒来、重新加载」和「tizen run 把应用整个重开了」：后者没有这两行 */
+            document.addEventListener("visibilitychange", function () { R("页面" + (document.hidden ? "藏起来了" : "回来了")); });
+            Update.onWake(function (away) { R("醒来：离开了 " + Math.round(away / 1000) + " 秒，等着换上的 " + (Update.pending() || "（没有）")); });
+            try { localStorage.setItem(K, JSON.stringify({ expect: v, at: Date.now() })); } catch (e) {}
+            R("等着：把应用切到后台一分多钟再切回来（门槛临时降到 1 分钟），切回来应当重新加载、换上 " + v);
+            return wait(300000).then(function () { check("五分钟内被切到后台又切回来、重新加载了", false, "还在这一轮"); end(); });
+        }).then(null, function (e) { R("中止：" + e.message); });
+    }
+
+    setTimeout(SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
 })();

@@ -87,12 +87,13 @@ zsh tools/deploy.sh --samples                    # README「拿什么试」那�
                                                  # 加 test/media 里两部声音条目要改写的、一段分段 MP4、暂停 6 秒再放、标成 MP4 的 TS、250MB 的分段 MP4 和两小时的 TS 跳到一半、archive.org 合集当列表、声音 / 画面解不了（32 步，2 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --legacy                     # 在这台（有 BigInt 的）电视上强制用老电视那份 mtcute：正常那份、老那份各放同一部片子对照
 zsh tools/deploy.sh --music                      # 音乐在电视上走一遍：MP3 → FLAC（软件解）→ M4A，换歌、快进、返回接着放，<audio> 不收的 WAV / MP3 / M4A 改用 Web Audio（15 步）；先开 RATE=0 LAT=0 node test/serve.mjs
+TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下好的版本：到主页查到测试版本，tizen run 开别的应用一分多钟再开回来，应当重新加载（3 步）
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall= / ?fatal=1 / ?resume= / ?ref=1，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / report / alt / mute / slow / scan / lang / ia 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / report / alt / mute / slow / scan / lang / ia / wake 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
 ```
-**自测构建（--diag / --loginexpiry / --samples / --music）测完马上 `zsh tools/deploy.sh` 装回正常构建。**
+**自测构建（--diag / --loginexpiry / --samples / --music / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
 ## 改代码之前要知道的
 
@@ -128,7 +129,8 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   （1.2.9 以前外国新用户第二次打开会变中文；被那样存成 zh 的一次性改回 en，`tg.lang.fix1`）。→ [docs/界面.md](docs/界面.md)
 - **隐私**：往日志放群名、片名、文件名、搜索词、地址、账号名、ID 一律 `Diag.priv()`，diag-verify 卡着。**API ID / Hash 不进仓库、日志、
   issue、发布说明。** → [docs/自动更新与诊断日志.md](docs/自动更新与诊断日志.md)、[docs/发布包与API-ID.md](docs/发布包与API-ID.md)
-- **自动更新**：用更新包启动、两秒内出了 js 错误的下次退回安装包；没出错就没了的再给一次，连着两次才标坏（boot.js，只随安装包走）。
+- **自动更新**：下次打开生效；**睡了半小时以上醒来、停在主页或退出播放回到主页时当场重新加载换上**（`Update.onWake` / `applyNow`，1.2.18；
+  主页上的搜索结果、播放记录和别的界面不换）。用更新包启动、两秒内出了 js 错误的下次退回安装包；没出错就没了的再给一次，连着两次才标坏（boot.js，只随安装包走）。
   手动上传不到 5 行不传。mtcute（`build/` 下任何东西）、hls.js 不随更新下发，改了就是换壳、`SHELL` 加一；只换打包目标、补 API 的例外改 `update/shell.json`
   的指纹（1.1.3、1.2.0 都是这样）。→ [docs/自动更新与诊断日志.md](docs/自动更新与诊断日志.md)
 - **多账号**：本地记录用 `Accounts.scope()`，认人看用户编号。会话在别处被结束（401）回扫码页；扫码的是另一个人就把这一行改成他；

@@ -1472,12 +1472,21 @@
         return it;
     }
 
+    /* 醒来时在放片子、下好的版本等着（见 Update.onWake 那段）：回到主页这一刻换上。 */
+    var owedUpdate = false;
+    /* 主页上开着的是搜索结果或播放记录：开机不会回到它们（setLastSource 不记），重新加载就丢了 —— 那是观众自己挑的，不替他换掉
+     * （照 bilibili 的规矩，搜索、「我的」不动）。 */
+    function homeKeepsList() { return !!(S.src && (S.src.kind === "search" || S.src.kind === "history")); }
     function finishPlayback(ended) {
         var it = stopPlayback(ended);
         if (!it) { return; }
         $("player").classList.remove("on");
         $("home").classList.remove("hide");
         S.screen = "home";
+        if (owedUpdate && !homeKeepsList()) {
+            owedUpdate = false;
+            try { if (Update.applyNow("退出播放，挂起前下好的版本这时换上")) { return; } } catch (e) {}
+        }
         pumpCover();
         var i = S.items.indexOf(it);
         if (i >= 0) {
@@ -2286,6 +2295,22 @@
     /* 自动更新（update.js）：先报这次跑的是哪份代码、为什么，每次开机一分钟后查（出了事几秒后，hurryUpdate），开着每六小时；第一次跑一个新下载的版本时提示一次 */
     try { Update.init({ report: Log.report, notice: function () { toast(T("已更新到 {0}", Boot.info().running), 4000); } }); }
     catch (e) { R("Update.init 抛异常：" + errStr(e)); }
+    /* 睡了半小时以上醒来、有下好的新版本（2026-12-01，update.js 的 applyNow）：停在主页就当场重新加载换上 —— 醒来本来就要刷新来源；
+     * 在放片子就等退出播放、回到主页那一刻（finishPlayback）；别的界面（扫码、填 API、账号、搜索、音乐……）和主页上的搜索结果、播放记录
+     * 是观众正在用的，不动，等下次醒来或打开。换上之后照常提示「已更新到 x」。 */
+    try {
+        Update.onWake(function (away) {
+            var v = away >= Update.RELOAD_AWAY ? Update.pending() : "", mins = Math.round(away / 60000);
+            if (!v) { return; }
+            if (S.screen === "home" && !homeKeepsList()) { Update.applyNow("醒来（离开了 " + mins + " 分钟）"); return; }
+            if (S.screen === "player") {
+                owedUpdate = true;
+                Log.report("update", "醒来（离开了 " + mins + " 分钟）时在放片子，下好的 " + v + " 等退出播放再换上");
+                return;
+            }
+            Log.report("update", "醒来（离开了 " + mins + " 分钟）时在 " + (S.screen === "home" ? S.src.kind : S.screen) + "，下好的 " + v + " 等下次醒来或打开");
+        });
+    } catch (e) { R("Update.onWake 抛异常：" + errStr(e)); }
     /* 这次启动 boot.js 扔掉了一个走不到首页的更新包。观众什么都看不到（照常跑安装包），开发者只能从这里知道 */
     try {
         var bootNote = Boot.info().note || "";
