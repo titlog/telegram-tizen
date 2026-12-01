@@ -866,11 +866,11 @@ if (process.env.ONLY === 'scan') {
   await page.evaluate(() => localStorage.removeItem('stub.tops'));
 }
 /* ---------- 醒来时换上下好的版本（ONLY=wake 才跑，12-01）：主页上睡了半小时以上醒来当场换；放片子时醒来不换、退出播放回到主页那一刻换；
- * 不到半小时不换；别的界面（搜索）不换。重新加载本身（update.js 的 applyNow → boot.js）和抖音那份是同一段代码，douyin-tizen 的
- * tools/update-e2e.mjs 真的走一遍；这里把 Update.pending / applyNow 换成记账的，只看 app.js 挑的时候对不对 ---------- */
+ * 不到半小时不换；别的界面（搜索）不换。重新加载本身（update.js 的 applyWhenOnline → boot.js）和抖音那份是同一段代码，douyin-tizen 的
+ * tools/update-e2e.mjs 真的走一遍；这里把 Update.pending / applyWhenOnline 换成记账的，只看 app.js 挑的时候对不对 ---------- */
 if (process.env.ONLY === 'wake') {
   const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
-  await page.evaluate(() => { window.__applied = []; Update.pending = () => '9.9.9'; Update.applyNow = (why) => { window.__applied.push(why); return true; }; });
+  await page.evaluate(() => { window.__applied = []; Update.pending = () => '9.9.9'; Update.applyWhenOnline = (why) => { window.__applied.push(why); return true; }; });
   const woke = (min) => page.evaluate((min) => { Update._woke(min * 60000); return window.__applied.slice(); }, min);
   let a = await woke(5);
   ok(a.length === 0, '主页上离开 5 分钟：不换（' + a.join(' / ') + '）');

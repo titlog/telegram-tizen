@@ -613,13 +613,13 @@
         }
     }
 
-    /* --wakeupdate（2026-12-01）：update.js 的 applyNow、app.js 的 Update.onWake。两轮页面加载，靠 localStorage 接上：第一轮到主页、
+    /* --wakeupdate（2026-12-01）：update.js 的 applyWhenOnline、app.js 的 Update.onWake。两轮页面加载，靠 localStorage 接上：第一轮到主页、
      * 查到测试版本、把门槛临时降到一分钟，等着被切到后台一分多钟再切回来（用 tizen run 开别的应用、再开回这个）—— 走的是电视上真的
      * visibilitychange；第二轮说跑的是哪一版。放片子时醒来、退出播放才换的那条在桌面上测（ONLY=wake node test/ui-emu.mjs）。 */
     function wakeRun() {
         var K = "st.wakeupdate", was = null;
         try { was = JSON.parse(localStorage.getItem(K)); } catch (e) {}
-        if (was && !(Date.now() - was.at < 600000)) { was = null; }     // 上一次没跑完留下的
+        if (was && !(Date.now() - was.at < 1800000)) { was = null; }     // 上一次没跑完留下的
         function end() { R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）"); }
         function home() { return window.__app.screen() === "home"; }
         if (was && was.expect) {
@@ -641,8 +641,8 @@
             document.addEventListener("visibilitychange", function () { R("页面" + (document.hidden ? "藏起来了" : "回来了")); });
             Update.onWake(function (away) { R("醒来：离开了 " + Math.round(away / 1000) + " 秒，等着换上的 " + (Update.pending() || "（没有）")); });
             try { localStorage.setItem(K, JSON.stringify({ expect: v, at: Date.now() })); } catch (e) {}
-            R("等着：把应用切到后台一分多钟再切回来（门槛临时降到 1 分钟），切回来应当重新加载、换上 " + v);
-            return wait(300000).then(function () { check("五分钟内被切到后台又切回来、重新加载了", false, "还在这一轮"); end(); });
+            R("等着：把应用切到后台一分多钟再切回来，或者用遥控器关电视两分钟再打开、先别按键（门槛临时降到 1 分钟）；回来、网络通了应当重新加载、换上 " + v);
+            return wait(900000).then(function () { check("十五分钟内醒来、重新加载了", false, "还在这一轮"); end(); });
         }).then(null, function (e) { R("中止：" + e.message); });
     }
 

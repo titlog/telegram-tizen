@@ -1477,6 +1477,13 @@
     /* 主页上开着的是搜索结果或播放记录：开机不会回到它们（setLastSource 不记），重新加载就丢了 —— 那是观众自己挑的，不替他换掉
      * （照 bilibili 的规矩，搜索、「我的」不动）。 */
     function homeKeepsList() { return !!(S.src && (S.src.kind === "search" || S.src.kind === "history")); }
+    /* 网络通了、还停在主页、观众没开始用（grace 毫秒以内按的键不算：退出播放那一下网是通的，一两秒就换）才重新加载；不然欠到下次退出播放 */
+    function takeUpdate(why, grace) {
+        try {
+            Update.applyWhenOnline(why, { grace: grace || 0, ok: function () { return S.screen === "home" && !homeKeepsList(); },
+                                          gaveUp: function () { owedUpdate = true; } });
+        } catch (e) {}
+    }
     function finishPlayback(ended) {
         var it = stopPlayback(ended);
         if (!it) { return; }
@@ -1485,7 +1492,7 @@
         S.screen = "home";
         if (owedUpdate && !homeKeepsList()) {
             owedUpdate = false;
-            try { if (Update.applyNow("退出播放，挂起前下好的版本这时换上")) { return; } } catch (e) {}
+            takeUpdate("退出播放，挂起前下好的版本这时换上", 3000);
         }
         pumpCover();
         var i = S.items.indexOf(it);
@@ -2295,14 +2302,15 @@
     /* 自动更新（update.js）：先报这次跑的是哪份代码、为什么，每次开机一分钟后查（出了事几秒后，hurryUpdate），开着每六小时；第一次跑一个新下载的版本时提示一次 */
     try { Update.init({ report: Log.report, notice: function () { toast(T("已更新到 {0}", Boot.info().running), 4000); } }); }
     catch (e) { R("Update.init 抛异常：" + errStr(e)); }
-    /* 睡了半小时以上醒来、有下好的新版本（2026-12-01，update.js 的 applyNow）：停在主页就当场重新加载换上 —— 醒来本来就要刷新来源；
+    /* 睡了半小时以上醒来、有下好的新版本（2026-12-01，update.js 的 applyWhenOnline）：停在主页就等网络通了重新加载换上 —— 醒来本来就要
+     * 刷新来源（醒来头十几秒常常没网，等的时候观众按了键就这次不换、欠到下次退出播放）；
      * 在放片子就等退出播放、回到主页那一刻（finishPlayback）；别的界面（扫码、填 API、账号、搜索、音乐……）和主页上的搜索结果、播放记录
      * 是观众正在用的，不动，等下次醒来或打开。换上之后照常提示「已更新到 x」。 */
     try {
         Update.onWake(function (away) {
             var v = away >= Update.RELOAD_AWAY ? Update.pending() : "", mins = Math.round(away / 60000);
             if (!v) { return; }
-            if (S.screen === "home" && !homeKeepsList()) { Update.applyNow("醒来（离开了 " + mins + " 分钟）"); return; }
+            if (S.screen === "home" && !homeKeepsList()) { takeUpdate("醒来（离开了 " + mins + " 分钟）", 0); return; }
             if (S.screen === "player") {
                 owedUpdate = true;
                 Log.report("update", "醒来（离开了 " + mins + " 分钟）时在放片子，下好的 " + v + " 等退出播放再换上");
