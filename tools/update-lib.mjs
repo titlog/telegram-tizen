@@ -90,7 +90,7 @@ export const PACKAGED = ["tg.bundle.js", "tg.legacy.js", "vendor/hls.min.js", "s
  * shell on Tizen 6.0, and changing it alone used to leave this print as it was)
  * and the hls.js file. read(path) → string (HEAD or the working tree). */
 export function vendorPrint(read) {
-  const parts = ["build/package.json", "build/package-lock.json", "build/bundle.sh", "build/src/compat.js",
+  const parts = ["build/package.json", "build/package-lock.json", "build/bundle.sh", "build/fix-deps.mjs", "build/src/compat.js",
                  "build/src/entry.js", "build/src/worker.js", "app/js/vendor/hls.min.js",
                  "build/legacy/build-legacy.mjs", "build/legacy/patches.mjs", "build/legacy/jsbi-bigint.js", "build/legacy/prelude63.js"];
   const h = crypto.createHash("sha256");

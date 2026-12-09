@@ -73,7 +73,7 @@ for f in app/js/*.js; do
   [ "${f:t}" = "tg.bundle.js" -o "${f:t}" = "tg.legacy.js" ] && continue
   node --check "$f" >/dev/null || { echo "  syntax error in $f"; exit 1; }
 done
-for t in test/i18n.mjs tools/update-verify.mjs tools/diag-verify.mjs; do
+for t in test/i18n.mjs tools/update-verify.mjs tools/diag-verify.mjs test/deque.mjs test/stream-cancel.mjs; do
   node "$t" >/dev/null || { node "$t" | grep '✗'; echo "  refuse to release"; exit 1; }
 done
 

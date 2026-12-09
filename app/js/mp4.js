@@ -247,10 +247,27 @@ var Mp4 = (function () {
         if (oti !== 0x40) { return "mp4a." + hex2(oti); }
         var ds = desc(b, dc.p + 13);                    // DecoderSpecificInfo
         if (ds.tag !== 5) { return "mp4a.40.2"; }
-        if (tr) { var hx = ""; for (var i = ds.p; i < Math.min(ds.e, ds.p + 8); i++) { hx += hex2(b[i]); } tr.asc = hx; }
+        if (tr) {
+            var hx = ""; for (var i = ds.p; i < Math.min(ds.e, ds.p + 8); i++) { hx += hex2(b[i]); } tr.asc = hx;
+            tr.ascRate = ascRate(b, ds.p, ds.e);
+        }
         var aot = b[ds.p] >> 3;
         if (aot === 31) { aot = 32 + (((b[ds.p] & 7) << 3) | (b[ds.p + 1] >> 5)); }
         return "mp4a.40." + aot;
+    }
+
+    /* ASC 里写的采样率（samplingFrequencyIndex，或者 0xF 后面直接写 24 位）。条目里那个是 16.16 定点、只有 16 位整数部分：96000 写进去
+     * 成了 30464（12-08 以色列一台 Tizen 9 的日志「mp4a.40.2 2ch 30464Hz（ASC 1010）」，ASC 1010 = AAC-LC 96 kHz）。HE-AAC 这里是核心层的
+     * 一半（隐式 SBR），照写 */
+    var ASC_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+    function ascRate(b, p, e) {
+        var pos = 0;
+        function rd(n) { var v = 0; while (n--) { v = (v * 2) + ((b[p + (pos >> 3)] >> (7 - (pos & 7))) & 1); pos++; } return v; }
+        if (e - p < 2) { return 0; }
+        if (rd(5) === 31) { rd(6); }
+        var fi = rd(4);
+        if (fi === 15) { return e - p >= 5 ? rd(24) : 0; }
+        return ASC_RATES[fi] || 0;
     }
 
     function describeEntry(b, stsd, tr) {
@@ -294,7 +311,10 @@ var Mp4 = (function () {
          * 同编码的别的片子都好：出错时那行带上这里面有什么，分得开「条目里有解析器不收的盒子」和别的 */
         try {
             var kids = tr.kind === "video" ? children(b, entry.p + 78, entry.e) : tr.kind === "audio" ? children(b, c0, entry.e) : [];
-            tr.stsdNote = "stsd v" + b[stsd.p] + " " + u32(b, stsd.p + 4) + " 条 " + t + "[" + kids.map(function (k) { return k.type; }).join(",") + "]";
+            /* colr 带上它的种类（ISO 的 nclx、QuickTime 的 nclc、ICC 的 prof / rICC） */
+            tr.stsdNote = "stsd v" + b[stsd.p] + " " + u32(b, stsd.p + 4) + " 条 " + t + "[" + kids.map(function (k) {
+                return k.type + (k.type === "colr" && k.e - k.p >= 4 ? "(" + String.fromCharCode(b[k.p], b[k.p + 1], b[k.p + 2], b[k.p + 3]) + ")" : "");
+            }).join(",") + "]";
         } catch (e) { tr.stsdNote = "stsd 读不出：" + e.message; }
         if (tr.kind === "audio" && !tr.unsupported) {
             try {
@@ -305,7 +325,7 @@ var Mp4 = (function () {
         if (tr.kind === "video" && !tr.unsupported) {
             try {
                 var isv = isoVideo(b, entry);
-                if (isv) { tr.stsd = isv.stsd; tr.stsdNote += "，去掉了 QuickTime 才有的 " + isv.why; }
+                if (isv) { tr.stsd = isv.stsd; tr.stsdNote += "，去掉了 " + isv.why; }
             } catch (e) { tr.stsdNote += "，改写不了：" + e.message; }
         }
     }
@@ -313,8 +333,12 @@ var Mp4 = (function () {
     /* 视频条目里 QuickTime 才有的盒子（fiel：场序，chrm：色度位置）不进 init 段。11-14 一台 Tizen 5.5：avc1[avcC,fiel,chrm,pasp] 的片子
      * init 段（695 字节，对得上视频那条）一进去就「stream parsing failed」，声音条目已经改成 ISO 写法了。ISO 里没有这两个盒子，
      * 解码用不着（桌面 Chrome 的解析器本来就跳过不认识的）；是不是它们让电视的解析器出错还没证实（中等把握）：去掉了还出错的话，
-     * 那行 SourceBuffer error 里写着 init 段多少字节、去掉了什么。别的子盒子（avcC / hvcC、pasp、colr、btrt…）原样留着 */
-    var QT_VIDEO_ONLY = /^(fiel|chrm)$/;
+     * 那行 SourceBuffer error 里写着 init 段多少字节、去掉了什么。
+     * clap（裁出来的有效画面）也拿掉（12-08 巴西一台 Tizen 8：一段 iPhone 式的 HEVC .mov，hvc1[hvcC,colr,clap] 的 init 段 778 字节一进去就
+     * 「stream parsing failed」）：MSE 那边从来不按它裁，留着没用。是不是它让解析器出错，那一份分不出来（colr、hvcC 也可能）：
+     * 那行现在带上 colr 的种类（nclx / QuickTime 的 nclc），再撞上一份就看得出。colr 不动：iPhone 的 HDR 片子（HLG）靠它说清楚，
+     * 改写了会让认得它的电视换一种画法。别的子盒子（avcC / hvcC、pasp、colr、btrt…）原样留着 */
+    var QT_VIDEO_ONLY = /^(fiel|chrm|clap)$/;
     function isoVideo(b, entry) {
         var kids = children(b, entry.p + 78, entry.e), drop = kids.filter(function (k) { return QT_VIDEO_ONLY.test(k.type); });
         if (!drop.length) { return null; }

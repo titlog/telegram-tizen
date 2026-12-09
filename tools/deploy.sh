@@ -62,8 +62,9 @@ node "$ROOT/tools/syntax-verify.mjs" || { echo "  refuse to deploy"; exit 1; }
 node "$ROOT/test/compat.mjs" >/dev/null || { node "$ROOT/test/compat.mjs"; echo "  refuse to deploy"; exit 1; }
 # 老电视那份（tg.legacy.js）的 JSBI 大数函数对着原生 BigInt 对拍
 node "$ROOT/test/legacy-bigint.mjs" >/dev/null || { node "$ROOT/test/legacy-bigint.mjs"; echo "  refuse to deploy"; exit 1; }
-# 自动更新（钥匙、版本号、boot.js 每种本地状态下选对代码、mtcute / hls.js 换了 SHELL 有没有加一）、诊断日志（去隐私、什么时候传）
-for t in tools/update-verify.mjs tools/diag-verify.mjs; do
+# 自动更新（钥匙、版本号、boot.js 每种本地状态下选对代码、mtcute / hls.js 换了 SHELL 有没有加一）、诊断日志（去隐私、什么时候传）、
+# mtcute 的请求队列（Deque 改之前 / 之后对拍）、下载取消不交给 mtcute 和客户端坏了时重新加载（tg.js）
+for t in tools/update-verify.mjs tools/diag-verify.mjs test/deque.mjs test/stream-cancel.mjs; do
   node "$ROOT/$t" >/dev/null || { node "$ROOT/$t" | grep '✗'; echo "  refuse to deploy"; exit 1; }
 done
 

@@ -35,6 +35,7 @@ app/js/store.js   本地：看到哪里（localStorage，按账号分开）、�
 build/src/        mtcute 打包：worker.js（后台线程里的客户端）先打成文本，嵌进 entry.js（主线程的端口 + 二维码）
 build/src/compat.js  mtcute 用到、Chromium 69 没有的 API，entry、worker 第一个 import 它
 build/bundle.sh   打 mtcute 的包（deploy / release 共用）：正常那份 chrome69、wasm 用 binaryen 降成 MVP；再打老电视那份 tg.legacy.js
+build/fix-deps.mjs  打包前就地改掉依赖里已知的 bug（@fuman/utils 的 Deque），打完查两份包里都是改好的
 build/legacy/     老电视（没有 BigInt，Tizen 5.0 = Chromium 63）那份 mtcute：大数换 JSBI（jsbi-bigint.js 整个换、patches.mjs 按行改）、prelude63.js 补 API
 tools/syntax-verify.mjs  包里每个脚本（含后台线程那份文本）对着 required_version 那代引擎查语法（deploy / release 卡着）
 tools/deploy.sh   打包、写入上报地址和凭证、签名、安装、启动；打完包把凭证改回空值（--noapi 不写凭证，测填写页）
@@ -80,6 +81,8 @@ node test/i18n.mjs                               # 改了界面上的字之后
 node test/compat.mjs                             # 改 build/src/compat.js 之后（deploy 也跑）
 node test/peer-clash.mjs                         # 改 tg.js 的 again / login、mtcute 版本之后
 node test/recover-dc.mjs                         # 改 tg.js 数据源的 recover、mtcute 版本之后
+node test/stream-cancel.mjs                      # 改 tg.js 的下载取消（cut / hold）、onBroken 之后（deploy / release 卡着）
+node test/deque.mjs                              # mtcute 的请求队列改之前 / 之后对拍（build/fix-deps.mjs；deploy / release 卡着，bundle.sh 查包）
 node test/apikey.mjs                             # 改 apikey.js、填写页、登录出错的处理之后（UILANG=en 英文）
 zsh tools/deploy.sh --diag                       # 诊断日志在电视上走一遍（7 步，1 分钟）；先开 PORT=8096 node ../bilibili-tizen/tools/diag-local.mjs
 zsh tools/deploy.sh --loginexpiry                # 扫码页上后台线程的连接作废，看是不是重连、换码（3 步，2 分钟；会添加一个账号再取消）
@@ -112,10 +115,12 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   也说清楚、不当出事；**分段 MP4 64 MB 以内整份读进来、从 moof 拼样本表**（`parseMoov(moov, 整份)`），**更大的边下边拆**（frag.js，走 MKV 那条路；
   丢前导帧时关键帧的时长要撑过去，不然 MSE 丢到下一个关键帧）。**跳转后起点还没定（needStart）时下载从跳转目标算前方**（`playhead()`；1.2.16 以前
   TS、没有 Cues 的 MKV 往后跳超过 60 秒一个字节都不读）。H.264 隔行的在 moov 那行写「隔行（PAFF / MBAFF）」。**声音条目进 init 段前改成 ISO 写法**（QuickTime 的 `wave`、Opus 声道数和 `dOps` 对不上，电视的解析器都拒，`isoAudio()`）；
-  视频条目去掉 QuickTime 的 `fiel` / `chrm`（`isoVideo()`，没证实是 Tizen 5.5 拒 init 段的原因）。**标成 MP4 的 MPEG-TS** 说清楚、不当出事（不放）。
+  视频条目去掉 QuickTime 的 `fiel` / `chrm` 和 `clap`（`isoVideo()`，没证实是 Tizen 5.5 / 8 拒 init 段的原因）。**标成 MP4 的 MPEG-TS** 说清楚、不当出事（不放）。
   **出画面前解码出错、又没有转好的清晰度：不带声音再开一次**（`tryMute`，11-30）：放出来了 = 声音的问题，没声音放、说一声、记进偏好（`noAudio`）、当出事传一次；
   还是不行 = 画面的问题，照常报错。moov 那行带 AAC 的 ASC 字节（24kHz 的是不是 HE-AAC 还没证实）。
   **下载停了、重开也没字节不再无限重开**：`stalled` 一级级升（重开 → 重取消息 → mtcute `recreateDc` 重建那个 DC → 放弃并说清楚），记文件 / 主连接各在哪个 DC。
+  **不给 mtcute `abortSignal`**（它取消排着的请求会弄坏 `@fuman/utils` 的 Deque，安装包里 `build/fix-deps.mjs` 打包前改掉了），取消在 tg.js 里做（`cut` / `hold`）；
+  客户端还是坏了（重建 DC 没成、「Connection destroyed」连着来）就重新加载、回来接着放（`TG.onBroken`）。AAC 的采样率认 ASC 的；48 kHz 以上的 AAC 解不了按电视记下。
   `fatal` 之后计时器都停（`sess.dead`），读 `buffered` 走 `sbBuffered()`。→ [docs/播放引擎.md](docs/播放引擎.md)
 - **电视解不了的音频**：DTS、TrueHD、ALAC，还有**嘴上说认的 FLAC**（MSE、`<audio>` 都不解）。视频里的 FLAC 音轨当放不了；
   音乐里的 FLAC 用 flac.js 软件解成 WAV（`<audio>` 不收的大 WAV 改用 Web Audio 放，`pcmPlayer`）；音乐里的 ALAC 下的时候看 moov 认出来、说清楚、跳下一首。

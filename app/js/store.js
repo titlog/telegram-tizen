@@ -92,6 +92,16 @@ var Store = (function () {
         return m;
     }
 
+    /* 客户端坏了、重新加载（app.js 的 TG.onBroken）：为什么（重新加载之后当出事传）、正在放的那部（fileKey，回到主页后接着放）。
+     * 只认 5 分钟以内的，读一次就删 */
+    var RKEY = mine("tg.reopen.v1");
+    function setReopen(k, why) { write(RKEY, { k: k || "", why: why || "", at: Date.now() }); }
+    function takeReopen() {
+        var r = read(RKEY, null);
+        try { localStorage.removeItem(RKEY); } catch (e) {}
+        return r && Date.now() - r.at < 5 * 60000 ? r : null;
+    }
+
     function lastSource() { return read(SKEY, null); }
     function setLastSource(src) { write(SKEY, { id: src.id, title: src.title, kind: src.kind, url: src.url }); }
     /* 上次的来源进不去了（退出了、改成私有）：不再开机就去开它 */
@@ -182,5 +192,5 @@ var Store = (function () {
         return put("cover", key, v, 800);    // 缩略图 20–40KB，800 张 ~30MB
     }
 
-    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
+    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
 })();

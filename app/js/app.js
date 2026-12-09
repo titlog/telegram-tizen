@@ -165,6 +165,18 @@
             R("这个会话没了（" + errStr(e) + "），重新加载、回到扫码");
             location.reload();
         });
+        /* 客户端坏了、自己好不了（tg.js 的 onBroken：mtcute 的连接表里留着拆掉的连接，每个请求都「Connection destroyed」）：以前就这么
+         * 一直重试到观众自己重开应用（12-08 印度那台，两次）。现在说一声、重新加载；正在放的片子记下来，回到主页后从刚才的地方接着放 */
+        TG.onBroken(function (why) {
+            var it = S.playing, back = !!(it && S.screen === "player" && it.kind !== "web" && it.kind !== "music" && it.fileKey);
+            /* 停下（存进度）：等重新加载那两秒里接着放的话，短片会放到「看完了」、回来从头放 */
+            if (back) { stopPlayback(); }
+            /* 出事等重新加载之后再报（Diag.incident 要先等 8 秒，这边等不了）：日志那一圈 pagehide 时存下，重新加载之后传的那份里有这几行 */
+            Store.setReopen(back ? it.fileKey : "", why);
+            R("和 Telegram 的连接坏了，重新连不上（" + why + "）：重新加载" + (back ? "，回来接着放" : ""));
+            toast(T("和 Telegram 的连接坏了，正在重新打开…"), 4000);
+            setTimeout(function () { location.reload(); }, 2000);
+        });
         /* 不要收藏夹（用户 2026-10-01：习惯用自己建的一个群）。上次的来源直接开；第一次用就等探测到第一个有视频的。 */
         var last = Store.lastSource();
         if (last && last.id === "me") { last = null; }
@@ -184,6 +196,23 @@
             $("empty").innerHTML = T("正在找有视频的群和频道…");
         }
         loadSources(!last);
+        reopenAfterBroken();
+    }
+
+    /* 上次是客户端坏了才重新加载的（TG.onBroken）：这时当出事传（那一圈里有重新加载之前的几行）；那时在放的片子从播放记录里找回来，
+     * 从刚才的地方接着放（进度是那时存的） */
+    async function reopenAfterBroken() {
+        var m = Store.takeReopen(), k = m && m.k;
+        if (!m) { return; }
+        Diag.incident("和 Telegram 的连接坏了，重新加载了：" + m.why);
+        if (!k) { return; }
+        var h = Store.history().filter(function (x) { return x.k === k && x.chat; })[0], r = null;
+        if (h) { try { r = await TG.byRefs([h]); } catch (e) { R("重新加载后接着放：找不回那部片子（" + errStr(e) + "）"); return; } }
+        var it = r && r.items[0];
+        if (!it) { R("重新加载后接着放：播放记录里找不到那部片子了"); return; }
+        if (S.screen !== "home") { R("重新加载后接着放：观众已经去了别处（" + S.screen + "），不放了"); return; }
+        R("重新加载后接着放「" + Diag.priv(it.title) + "」");
+        play(it);
     }
 
     /* 左边只列有视频的来源。每个来源问一次「有几个视频」（limit 1），结果存在电视上，下次启动先用存的、后台再问一遍。 */
@@ -1246,7 +1275,7 @@
         var cur = (S.tracks && S.tracks.audio || []).filter(function (a) { return a.current; })[0];
         if (!cur) { return false; }
         S.playGen++;          // 带声音那次的 open() 后面再 reject，别让它把错误又报出来
-        S.muteTry = { msg: msg, audio: cur.codec || "" };
+        S.muteTry = { msg: msg, audio: cur.codec || "", rate: cur.rate || 0 };
         R("出画面前解码出错（" + msg + "），没有转好的清晰度：不带声音再开一次，分清是声音（" + (cur.codec || "?") + "）还是画面");
         play(it, { reopen: true, startAt: S.startAt || 0, noAudio: true });
         return true;
@@ -1386,10 +1415,16 @@
                 R("改放的 " + altName(alt) + " 放成了：这部片子以后直接放它");
             }
             if (S.muteTry) {
-                /* 声音的事还没证实过：传上来，下一份日志看 moov 那行的 ASC 是不是 HE-AAC */
                 Store.setPrefs(it.fileKey, { noAudio: true });
-                R("不带声音放出来了：是声音（" + S.muteTry.audio + "）这台电视解不了，这部片子以后直接不带声音放");
-                Diag.incident("出画面前解码出错，不带声音放出来了：" + S.muteTry.audio + " 解不了（" + S.muteTry.msg + "）");
+                var mt = S.muteTry, hiAac = /^mp4a\.40\./.test(mt.audio) && mt.rate > 48000;
+                R("不带声音放出来了：是声音（" + mt.audio + (mt.rate ? " " + mt.rate + "Hz" : "") + "）这台电视解不了，这部片子以后直接不带声音放");
+                /* 48 kHz 以上的 AAC 已经知道了（12-08 以色列那台，96 kHz）：按电视记下来，以后这么高的直接不带声音放，也不再每部都传一份。
+                 * 别的（24 kHz 的是不是 HE-AAC 还没证实）照旧传上来，下一份日志看 moov 那行的 ASC */
+                if (hiAac) {
+                    if (Player.learnAacRate(mt.rate)) { R("记下：这台电视解不了 " + mt.rate + "Hz 的 AAC，以后不低于它的 AAC 直接不带声音放"); }
+                } else {
+                    Diag.incident("出画面前解码出错，不带声音放出来了：" + mt.audio + " 解不了（" + mt.msg + "）");
+                }
                 S.muteTry = null;
             }
             spin(false);
@@ -1574,14 +1609,21 @@
     function codecName(c) { c = String(c || ""); return CODEC[c] ? T(CODEC[c]) : /^mp4a\.40/.test(c) ? "AAC" : c.replace(/^A_/, ""); }
     function paren(x) { return I18n.lang === "zh" ? "（" + x + "）" : " (" + x + ")"; }
     function chName(n) { return n === 1 ? T("单声道") : n === 2 ? T("立体声") : n === 6 ? "5.1" : n === 8 ? "7.1" : n ? T("{0} 声道", n) : ""; }
-    function audioLabel(a, i) {
+    /* 轨道名是上传的人写的，什么都有（压制组、频道名、@用户名：12-08 一份日志里就带出了一个）。forLog：进日志的那份把名字包进
+     * Diag.priv（语言、编码、声道照常），diag-verify 卡着 R() 里只许用 audioLog / subLog */
+    function audioLabel(a, i, forLog) {
         var l = langName(a.lang), nm = a.name && a.name !== l ? a.name : "";
+        if (forLog && nm) { nm = Diag.priv(nm); }
         return [l || nm || T("音轨 {0}", i + 1), l && nm ? nm : "", codecName(a.codec), chName(a.channels)].filter(Boolean).join(" · ");
     }
-    function subLabel(t, i) {
+    function subLabel(t, i, forLog) {
         var l = langName(t.lang), nm = t.name && t.name !== l ? t.name : "";
-        return [l || nm || T("字幕 {0}", i + 1), l && nm ? nm : "", /PGS/.test(t.codec) && !/图形|image|pgs/i.test(nm) ? T("图形") : ""].filter(Boolean).join(" · ") + T("（片子里）");
+        var pic = /PGS/.test(t.codec) && !/图形|image|pgs/i.test(nm);
+        if (forLog && nm) { nm = Diag.priv(nm); }
+        return [l || nm || T("字幕 {0}", i + 1), l && nm ? nm : "", pic ? T("图形") : ""].filter(Boolean).join(" · ") + T("（片子里）");
     }
+    function audioLog(a, i) { return audioLabel(a, i, true); }
+    function subLog(t, i) { return subLabel(t, i, true); }
 
     /* S.subs：这部片子的字幕状态。emb = 片子里的轨（key → {info, track, label}）；files = 群里找到的字幕文件；
      * on = 正在显示的（"" 关，"s:3" 片子里的，"f:文件名" 群里的文件） */
@@ -1598,12 +1640,12 @@
         S.tracks = tr;
         tr.subs.forEach(function (t, i) {
             if (ss.emb[t.key]) { return; }
-            ss.emb[t.key] = { info: t, track: Subs.track(t.codec, t.codecPrivate), label: subLabel(t, i) };
+            ss.emb[t.key] = { info: t, track: Subs.track(t.codec, t.codecPrivate), label: subLabel(t, i), logLabel: subLog(t, i) };
             ss.embList.push(t.key);
         });
         ss.gotTracks = true;
-        if (tr.audio.length > 1) { R("音轨：" + tr.audio.map(function (a, i) { return (a.current ? "▶" : "") + audioLabel(a, i) + (a.ok ? "" : "（" + a.why + "）"); }).join("，")); }
-        if (tr.subs.length) { R("片子里的字幕：" + tr.subs.map(function (t, i) { return subLabel(t, i) + " " + t.codec + (t.isDefault ? " 默认" : "") + (t.isForced ? " 强制" : ""); }).join("，")); }
+        if (tr.audio.length > 1) { R("音轨：" + tr.audio.map(function (a, i) { return (a.current ? "▶" : "") + audioLog(a, i) + (a.ok ? "" : "（" + a.why + "）"); }).join("，")); }
+        if (tr.subs.length) { R("片子里的字幕：" + tr.subs.map(function (t, i) { return subLog(t, i) + " " + t.codec + (t.isDefault ? " 默认" : "") + (t.isForced ? " 强制" : ""); }).join("，")); }
         decideSubs();
     }
     function findSubFiles(it) {
@@ -1649,7 +1691,7 @@
             var e = ss.emb[key];
             if (!e) { ss.on = ""; return; }
             S.subR.set(e.track);
-            R("字幕 → " + e.label + (why ? "（" + why + "）" : ""));
+            R("字幕 → " + e.logLabel + (why ? "（" + why + "）" : ""));
             if (e.track.kind === "image" && !why) { player.refetch("换图形字幕，重读"); }
             toast(T("字幕：{0}", e.label.replace(T("（片子里）"), "")));
             return;

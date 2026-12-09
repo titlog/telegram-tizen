@@ -49,6 +49,10 @@ addExtra('ui/mp4v.mp4', { title: '备选清晰度 大的分段', fileName: 'mp4v
  * AAC 24000Hz 的 MP4 是这样）；对照那部改坏的是视频那一路 */
 addExtra('ui/ep2.mp4', { title: '声音解不了 测试', fileName: 'mute.mp4', duration: 12, width: 640, height: 360 });
 addExtra('ui/ep1.mp4', { title: '画面解不了 测试', fileName: 'badvideo.mp4', duration: 12, width: 640, height: 360 });
+/* 96 kHz 的 AAC（12-08 以色列一台 Tizen 9 每部都解不了；j_aac96k.mp4 的条目里采样率照那台收到的片子写成 30464，test/gen-extras.mjs 造）：
+ * 第一部声音那一路改坏 → 不带声音放出来、按电视记下、不传；第二部没改坏也直接不带声音放 */
+addExtra('j_aac96k.mp4', { title: '九十六千赫 一', fileName: 'aac96a.mp4', duration: 24, width: 640, height: 360 });
+addExtra('j_aac96k.mp4', { title: '九十六千赫 二', fileName: 'aac96b.mp4', duration: 24, width: 640, height: 360 });
 /* MPEG-TS（ONLY=ts）：同一部放两次（第二次用缓存的头）；1.2.13 存坏的空缓存项也要放得起来 */
 addExtra('ts/h264_aac.ts', { title: 'TS 测试', fileName: 'h264_aac.ts', duration: 60, asFile: true });
 /* 网慢（ONLY=slow）：一部按 150KB/s 给（片子本身约 330KB/s，会一直卡），带一档小得多的备选；一部一个字节都不给 */
@@ -113,12 +117,14 @@ var TG = (function () {
     /* stub.failInit：连不上 Telegram（ONLY=report 看启动失败那一页） */
     init: async function () { if (localStorage.getItem("stub.failInit")) { throw new Error("WebSocket closed before the connection was established"); } },
     /* 进不去的来源（id 7）、会话没了：和真的 tg.js 同一套判断 */
-    noAccess: function (e) { return /CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL|CHAT_FORBIDDEN|CHAT_ID_INVALID/.test(String(e && e.message)); },
+    noAccess: function (e) { return /CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL|CHAT_FORBIDDEN|CHAT_ID_INVALID|Peer with username .* was not found/.test(String(e && e.message)); },
     signedOut: function (e) { return /AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED/.test(String(e && e.message)); },
     gone: function (e) { return /Worker connection (expired|closed)/.test(String(e && e.message)); },
     floodWait: function (e) { var m = /FLOOD_WAIT_(\d+)/.exec(String(e && e.message)); return m ? +m[1] : 0; },
     recover: function () { return Promise.resolve(); },
     onSignedOut: function () {},
+    /* 客户端坏了（ONLY=broken）：测试从页面里叫 window.__broken(原因) */
+    onBroken: function (fn) { window.__broken = fn; },
     mode: function () { return "stub"; },
     /* stub.stranger：tg-session 扫上的是另一个人（这一行原来是爸爸，会话没了之后别人扫了码） */
     me: async function () {
@@ -807,7 +813,7 @@ if (process.env.ONLY === 'mute') {
   const t1 = await vt(), r1 = await ring();
   ok(t1 > 0.5 && !(await errShown()), `声音那一路坏了 → 不带声音放起来了（t=${t1.toFixed(1)}，提示「${toastAt}」）`);
   ok(/不带声音再开一次，分清是声音（mp4a\.40\.2）还是画面/.test(r1) && /不带声音重开「/.test(r1) && /moov .*不带声音/.test(r1), '日志：不带声音重开，moov 那行写着不带声音');
-  ok(/不带声音放出来了：是声音（mp4a\.40\.2）这台电视解不了/.test(r1) && !/ app: 放不了：/.test(r1), '日志：认定是声音、记下来，没报「放不了」');
+  ok(/不带声音放出来了：是声音（mp4a\.40\.2( \d+Hz)?）这台电视解不了/.test(r1) && !/ app: 放不了：/.test(r1), '日志：认定是声音、记下来，没报「放不了」');
   ok(/moov .*mp4a\.40\.2 \dch 48000Hz（ASC [0-9a-f]{4,}）/.test(r1), 'moov 那行带着 AAC 的配置字节（ASC）');
   await page.evaluate(() => { window.__corrupt = ''; });
   await key(10009); await sleep(800);
@@ -823,6 +829,26 @@ if (process.env.ONLY === 'mute') {
   ok(/不带声音再开一次/.test(r3.split('画面解不了')[1] || r3) && /不带声音也放不了（.*）：不是声音的问题/.test(r3), '日志：不带声音也试了一次，说不是声音的问题');
   await shot('70-mute-badvideo');
   await page.evaluate(() => { window.__corrupt = ''; });
+  await key(10009); await sleep(800);
+  /* 96 kHz 的 AAC：认定是声音之后按电视记下来，不传；下一部同样的直接不带声音放、说清楚 */
+  await page.evaluate(() => { window.__inc = []; const f = Diag.incident; Diag.incident = function (r) { window.__inc.push(r); return f.apply(this, arguments); }; });
+  await page.evaluate(() => { window.__corrupt = 'audio'; });
+  await search('九十六千赫 一'); await key(13);
+  for (let i = 0; i < 30 && !/记下：这台电视解不了/.test(await ring()); i++) { await sleep(300); }
+  await sleep(1500);
+  const r4 = await ring(), inc4 = await page.evaluate(() => window.__inc.slice());
+  ok(/moov .*mp4a\.40\.2 \dch 96000Hz（ASC 1/.test(r4), 'moov 那行的采样率从 ASC 读：96000Hz（条目里写的是 30464）');
+  ok(/记下：这台电视解不了 96000Hz 的 AAC/.test(r4) && !inc4.length, '96 kHz 的 AAC 不带声音放出来了：按电视记下，没当出事（' + (inc4.join(' / ') || '没有') + '）');
+  await page.evaluate(() => { window.__corrupt = ''; });
+  await key(10009); await sleep(800);
+  const n5 = (await page.evaluate(() => Diag._test.ring().length));
+  await search('九十六千赫 二'); await key(13);
+  let toast5 = '';
+  for (let i = 0; i < 30 && !/kHz/.test(toast5); i++) { await sleep(200); toast5 = (await txt('#toast')) || ''; }
+  await sleep(2000);
+  const r5 = await page.evaluate((n) => Diag._test.ring().slice(n).join('\n'), n5), inc5 = await page.evaluate(() => window.__inc.slice());
+  ok((await vt()) > 0.5 && !/不带声音再开一次/.test(r5) && /96 kHz 的 AAC 这台电视解不了|96 kHz AAC/.test(r5 + toast5) && !inc5.length,
+     '第二部 96 kHz 的直接不带声音放，不先失败一次（提示「' + toast5 + '」）');
   await key(10009); await sleep(800);
 }
 /* ---------- archive.org 合集当来源（ONLY=ia 才跑，连真的 archive.org）：群里的合集链接问过认成列表 → 来源栏最上面的网页列表
@@ -898,5 +924,32 @@ if (process.env.ONLY === 'wake') {
   await key(10009); await sleep(800);
   a = await page.evaluate(() => window.__applied.slice());
   ok(a.length === 0, '从搜索结果里放片子时醒来，退出回到搜索结果：还是不换（' + a.join(' / ') + '）');
+}
+/* ---------- 客户端坏了（ONLY=broken 才跑，12-09）：放着片子时 tg.js 叫 onBroken → 说一声、记下这部、3 秒后重新加载 → 回到主页后
+ * 从刚才的地方接着放（不到 20 秒的从头放，所以先快进过去） ---------- */
+if (process.env.ONLY === 'broken') {
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  await key(39); await key(13);
+  let t = 0;
+  for (let i = 0; i < 20 && t < 1; i++) { await sleep(500); t = await vt(); }
+  for (let i = 0; i < 4 && await vt() < 25; i++) { await key(39); await sleep(1500); }
+  t = await vt();
+  const title = await txt('#ov-title');
+  ok(t > 22 && await page.evaluate(() => window.__app.screen()) === 'player', '放着一部片子：「' + title + '」t=' + t.toFixed(1));
+  const nav = page.waitForNavigation({ timeout: 15000 });
+  await page.evaluate(() => window.__broken('测试：一分钟里 4 次 Connection destroyed'));
+  await sleep(500);
+  const toastTxt = await txt('#toast');
+  ok(/连接坏了|connection to Telegram broke/i.test(toastTxt || ''), '说了一声：' + toastTxt);
+  ok(!!(await page.evaluate(() => Object.keys(localStorage).filter((k) => /tg\.reopen/.test(k)).length)), '记下了要接着放的那部');
+  await nav;
+  let t2 = 0, scr = '';
+  for (let i = 0; i < 30 && t2 < 1; i++) { await sleep(500); scr = await page.evaluate(() => window.__app && window.__app.screen()); t2 = scr === 'player' ? await vt() : 0; }
+  const title2 = await txt('#ov-title');
+  ok(scr === 'player' && title2 === title && t2 > 15, '重新加载之后接着放同一部：「' + title2 + '」t=' + t2.toFixed(1) + '（之前 ' + t.toFixed(1) + '）');
+  ok(!(await page.evaluate(() => Object.keys(localStorage).filter((k) => /tg\.reopen/.test(k)).length)), '记号用过就删了（再重新加载不会又打开它）');
+  const ringNow = await page.evaluate(() => Diag._test.ring().join('\n'));
+  ok(/和 Telegram 的连接坏了，重新连不上（测试/.test(ringNow) && /重新加载后接着放/.test(ringNow), '重新加载之前那几行留在诊断日志里（重新加载之后当出事传的就是这一圈）');
+  await shot('broken-reopened');
 }
 await browser.close();

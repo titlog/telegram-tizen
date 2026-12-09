@@ -6,7 +6,9 @@
  * 分段 MP4：同样的输入 -c:v libx264 -g 25 -pix_fmt yuv420p -c:a aac -movflags frag_keyframe+empty_moov+default_base_moof test/media/l_frag.mp4
  *   （再来一份 -movflags frag_keyframe+empty_moov 不带 default_base_moof 的 l_frag_old.mp4：基准偏移按老写法）
  * Opus 条目的声道数和 dOps 对不上的：同样的命令换 -c:a libopus -b:a 96k -movflags +faststart，输出 h_opus_chmismatch.mp4，
- *   再把 Opus 条目里的 channelcount（条目开头往后第 24 字节，两字节）改成 1 */
+ *   再把 Opus 条目里的 channelcount（条目开头往后第 24 字节，两字节）改成 1
+ * iPhone 式的 HEVC .mov（hvc1 条目里有 colr(nclc) 和 clap）、条目里采样率写成 30464 的 96 kHz AAC：node test/gen-extras.mjs
+ *   → i_hevc_clap.mov、j_aac96k.mp4 */
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
@@ -66,15 +68,22 @@ for (const file of process.argv.slice(2)) {
     const copy = (dst, o, off, size) => dst.set(b.subarray(off, off + size), o);
     const parts = [Mp4.initSegment(tr)];
     if (tr.kind === 'audio') {
+      /* 采样率：AAC 认 ASC 里的（条目里那个 16 位，96000 成了 30464），和 ffprobe 对 */
+      const sr = +probe(['-select_streams', sel, '-show_entries', 'stream=sample_rate', '-of', 'csv=p=0', file]).trim();
+      const ours = tr.ascRate || tr.rate;
+      console.log(`    采样率 ${ours}Hz（条目里写 ${tr.rate}${tr.ascRate ? '，ASC ' + tr.ascRate : ''}）/ ffprobe ${sr}`);
+      if (sr && ours !== sr) fail(`采样率 ${ours} ≠ ffprobe ${sr}`);
       const init = Buffer.from(parts[0]), at = init.indexOf(tr.format, 8);
       const ver = at > 0 ? init.readUInt16BE(at + 4 + 8) : -1;
       if (ver !== 0 || init.indexOf('wave') >= 0) fail(`音频 init 段不是 ISO 写法（条目 version ${ver}${init.indexOf('wave') >= 0 ? '，还有 wave' : ''}）`);
       if (tr.stsdNote) console.log('    ' + tr.stsdNote);
     }
-    /* 视频条目里 QuickTime 才有的 fiel / chrm 不进 init 段（mp4.js 的 isoVideo；11-14 一台 Tizen 5.5 的 init 段带着它们进不去）。
+    /* 视频条目里 QuickTime 才有的 fiel / chrm 不进 init 段（mp4.js 的 isoVideo；11-14 一台 Tizen 5.5 的 init 段带着它们进不去），clap 也不进
+     * （12-08 一台 Tizen 8 上 hvc1[hvcC,colr,clap] 进不去；i_hevc_clap.mov）。colr 留着。
      * 还拿同一份 moov 把 fiel 改名成 chrm 再来一遍（ffmpeg 不写 chrm） */
     if (tr.kind === 'video') {
-      const qt = (init) => entryKids(Buffer.from(init)).filter(k => k === 'fiel' || k === 'chrm');
+      const qt = (init) => entryKids(Buffer.from(init)).filter(k => k === 'fiel' || k === 'chrm' || k === 'clap');
+      if (/colr/.test(tr.stsdNote || '') && !entryKids(Buffer.from(parts[0])).includes('colr')) fail('colr 被拿掉了');
       if (qt(parts[0]).length) fail(`视频 init 段里还有 ${qt(parts[0]).join('、')}`);
       if (tr.stsdNote) console.log('    ' + tr.stsdNote);
       const copy2 = Buffer.from(moovBytes);

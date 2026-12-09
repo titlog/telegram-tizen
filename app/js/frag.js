@@ -137,7 +137,7 @@ var Frag = (function () {
         mv.tracks.forEach(function (tr) {
             if (tr.kind === "sub") { return; }                 // 字幕轨先不管（Telegram 转好的那几档没有）
             info.tracks.push({ num: tr.id, kind: tr.kind, codec: tr.codec, codecId: tr.format, mime: tr.mime, stsd: tr.stsd, stsdNote: tr.stsdNote,
-                               width: tr.width, height: tr.height, channels: tr.channels, rate: tr.rate, asc: tr.asc, lang: tr.lang, name: tr.name,
+                               width: tr.width, height: tr.height, channels: tr.channels, rate: tr.rate, asc: tr.asc, ascRate: tr.ascRate, lang: tr.lang, name: tr.name,
                                unsupported: tr.unsupported, levelFix: tr.levelFix, profileFix: tr.profileFix, scan: tr.scan,
                                timescale: tr.timescale, shift: tr.shift || 0, enabled: tr.enabled, isDefault: false });
             info.defs[tr.id] = tr.trex || { dur: 0, size: 0, flags: 0 };

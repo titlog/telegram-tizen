@@ -1,0 +1,70 @@
+/* 造两段 ffmpeg 直接造不出来的测试片（test/check.mjs 用，片子不进仓库）：
+ *   node test/gen-extras.mjs
+ * - test/media/i_hevc_clap.mov：iPhone 式的 HEVC .mov —— hvc1 条目里有 colr（QuickTime 的 nclc）和 clap。ffmpeg 写 colr（-movflags write_colr、
+ *   打上色彩标签）但不写 clap，这里往条目里补一个 40 字节的 clap，再把上面一串盒子的大小改对（moov 在文件尾，样本偏移不用动）。
+ *   12-08 巴西一台 Tizen 8 上 hvc1[hvcC,colr,clap] 的 init 段进不去（mp4.js 的 isoVideo 现在去掉 clap）。
+ * - test/media/j_aac96k.mp4：AAC-LC 96 kHz，条目里的采样率照那台以色列电视收到的片子写成 30464（96000 截成 16 位；ffmpeg 自己写 0）。
+ *   moov 那行的采样率要从 ASC 读（mp4.js 的 ascRate）。 */
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+const M = new URL('./media/', import.meta.url).pathname;
+const ff = (args) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { stdio: 'inherit' });
+
+/* 从 at 开始找 type 盒子（盒子头：4 字节大小 + 4 字节类型），在 [s, e) 里一层层往下 */
+function find(b, s, e, type) {
+  for (let o = s; o + 8 <= e;) {
+    const size = b.readUInt32BE(o);
+    if (size < 8) break;
+    if (b.toString('latin1', o + 4, o + 8) === type) return { s: o, e: o + size };
+    o += size;
+  }
+  return null;
+}
+
+/* 1. HEVC .mov + colr(nclc) + clap */
+const raw = M + 'i_hevc_clap.raw.mov';
+ff(['-f', 'lavfi', '-i', 'testsrc=duration=24:size=640x480:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=24',
+    '-c:v', 'libx265', '-x265-params', 'log-level=error:keyint=30', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p',
+    '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-movflags', 'write_colr',
+    '-c:a', 'aac', '-b:a', '96k', '-f', 'mov', raw]);
+let b = fs.readFileSync(raw);
+const moov = find(b, 0, b.length, 'moov');
+if (!moov) throw new Error('没有 moov');
+const chain = [moov];
+let trak = null;
+for (let o = moov.s + 8; o + 8 <= moov.e; o += b.readUInt32BE(o)) {
+  if (b.toString('latin1', o + 4, o + 8) !== 'trak') continue;
+  const t = { s: o, e: o + b.readUInt32BE(o) };
+  const hdlr = find(b, find(b, t.s + 8, t.e, 'mdia').s + 8, t.e, 'hdlr');
+  if (b.toString('latin1', hdlr.s + 16, hdlr.s + 20) === 'vide') { trak = t; break; }
+}
+chain.push(trak);
+for (const ty of ['mdia', 'minf', 'stbl', 'stsd']) { const p = chain[chain.length - 1]; chain.push(find(b, p.s + 8, p.e, ty)); }
+const stsd = chain[chain.length - 1];
+const entry = { s: stsd.s + 16, e: stsd.s + 16 + b.readUInt32BE(stsd.s + 16) };
+chain.push(entry);
+if (b.toString('latin1', entry.s + 4, entry.s + 8) !== 'hvc1') throw new Error('第一个条目不是 hvc1');
+if (b.indexOf('nclc', entry.s) < 0 || b.indexOf('nclc', entry.s) > entry.e) throw new Error('ffmpeg 没写 colr(nclc)');
+/* clap：宽、高、水平偏移、垂直偏移，各是分子 / 分母（这里裁成 632x472，居中） */
+const clap = Buffer.alloc(40);
+clap.writeUInt32BE(40, 0); clap.write('clap', 4, 'latin1');
+[632, 1, 472, 1, 0, 1, 0, 1].forEach((v, i) => clap.writeUInt32BE(v, 8 + i * 4));
+b = Buffer.concat([b.subarray(0, entry.e), clap, b.subarray(entry.e)]);
+for (const box of chain) b.writeUInt32BE(b.readUInt32BE(box.s) + 40, box.s);
+if (moov.e !== b.length - 40) throw new Error('moov 不在文件尾，样本偏移要跟着改（没做）');
+fs.writeFileSync(M + 'i_hevc_clap.mov', b);
+fs.unlinkSync(raw);
+
+/* 2. AAC-LC 96 kHz，条目里的采样率写成 30464 */
+const out2 = M + 'j_aac96k.mp4';
+ff(['-f', 'lavfi', '-i', 'testsrc=duration=24:size=640x360:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=24:sample_rate=96000',
+    '-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '96000', '-movflags', '+faststart', out2]);
+const c = fs.readFileSync(out2);
+const at = c.indexOf('mp4a');
+if (at < 0) throw new Error('没有 mp4a');
+/* 条目：大小 4 + 'mp4a' 4 + 保留 6 + 数据引用 2 + 版本 2 + 修订 2 + 厂商 4 + 声道 2 + 位深 2 + 压缩 2 + 包 2 + 采样率 4（16.16）。ffmpeg 写的是 0 */
+const rateAt = at - 4 + 8 + 24;
+c.writeUInt32BE((96000 & 0xffff) * 65536 >>> 0, rateAt);
+fs.writeFileSync(out2, c);
+console.log('写好了 test/media/i_hevc_clap.mov、test/media/j_aac96k.mp4');

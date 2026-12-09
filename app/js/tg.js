@@ -59,14 +59,41 @@ var TG = (function () {
      * SESSION_PASSWORD_NEEDED 也是 401，那是两步验证，不算。2026-10-28 一台电视在这之后照常跑，每个请求都 401，
      * 重开之后又拿这一行原来那人的上次来源去开别人的账号 */
     function signedOut(e) { return /AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED/.test(String(e && e.message)); }
-    /* 群 / 频道进不去了：退出了、被移出、改成私有、删了。电视上只能说清楚，不是出事 */
-    function noAccess(e) { return /CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL|CHAT_FORBIDDEN|CHAT_ID_INVALID/.test(String(e && e.message)); }
+    /* 群 / 频道进不去了：退出了、被移出、改成私有、删了。电视上只能说清楚，不是出事。
+     * 「Peer with username … was not found」：拿一个不是数字的编号当用户名去找，Telegram 那边没有这个名字 —— 12-02…03 一台孟加拉的
+     * Tizen 10（WPAN-TH2P）装过一份别人改的 1.2.9，存下的上次来源是「-1003540660263#407」（群 id#话题，我们从不造这种），升到我们的
+     * 版本后每次开机都去开它、每次都当出事传。只认用户名那一种：数字编号的「not found」是本地缓存里没有（比如清过 peers），不是进不去 */
+    function noAccess(e) { return /CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL|CHAT_FORBIDDEN|CHAT_ID_INVALID|Peer with username .* was not found/.test(String(e && e.message)); }
     /* 到了主页之后会话没了：app.js 挂上的（回到扫码）；启动时 getMe 失败是「还没登录」，不归它管 */
     var onSignedOut = null;
     /* FLOOD_WAIT_N：Telegram 让等 N 秒。mtcute 自己只等 10 秒以内的，再长的抛出来 —— 11-13 一台电视来源栏扫完 39 个会话之后，
      * 点开的来源全是 FLOOD_WAIT_15–21、当成出事传了。半分钟以内的照它说的等完再试 */
     function floodWait(e) { var m = /FLOOD_WAIT_(\d+)/.exec(String(e && e.message)); return m ? +m[1] : 0; }
     function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    /* 客户端坏了、自己好不了：mtcute 的连接表里留着一组拆掉的连接，到那个 DC 的每个请求当场「Connection destroyed」。
+     * 12-08 一台印度的 Tizen 10（474K-EFJK，1.2.19）：下载停了、重建存文件的 DC4 时 reset() 抛「Cannot read properties of undefined
+     * (reading 'sent')」（@fuman/utils 的 Deque 坏了，见 build/fix-deps.mjs），recreateDc 在 existing.destroy() 那一步就出去了、
+     * 没从表里删掉；之后每个下载都是它，半小时里两次，观众重开应用才好。现在两种情况叫 app.js 挂上的 onBroken（重新加载）：
+     *   重建 DC 没成（recover）；「Connection destroyed」连着来、隔了 15 秒以上、中间一次成功都没有（重建 DC 成功的那一下，在途的请求也会
+     *   被拒一两次，那是正常的）。页面正在卸载（leaving）的不算 */
+    var onBroken = null, destroyedSince = 0, destroyedN = 0;
+    function destroyed(e) { return /Connection destroyed/.test(String(e && e.message)); }
+    function broke(why) {
+        if (leaving || !onBroken) { return; }
+        var f = onBroken;
+        onBroken = null;
+        f(why);
+    }
+    function fine() { destroyedN = 0; destroyedSince = 0; }
+    function noteErr(e) {
+        if (!destroyed(e) || leaving) { return; }
+        var now = Date.now();
+        if (!destroyedN) { destroyedSince = now; }
+        destroyedN++;
+        if (destroyedN >= 4 && now - destroyedSince >= 15000) {
+            broke("「Connection destroyed」" + Math.round((now - destroyedSince) / 1000) + " 秒里连着 " + destroyedN + " 次，中间一次成功都没有");
+        }
+    }
     /* 会话库里 peers 表的 phone、username 是唯一索引：库里存着另一个 id 的人用过的号码 / 用户名（账号注销后同一个号码重新注册、
      * 用户名换了主人），新来的这个人就存不进去，整个事务回滚。mtcute 只说「IDB transaction was aborted」：它读 tx.error 的那一刻还是 null，
      * 真正的原因是那一条 put 的 ConstraintError（test/peer-clash.mjs 在 Chrome 里用 mtcute 自己的 IDB 驱动量过，
@@ -100,8 +127,9 @@ var TG = (function () {
     }
     async function again(fn) {
         for (var round = 0, clashed = false; ; round++) {
-            try { return await fn(); }
+            try { var r = await fn(); fine(); return r; }
             catch (e) {
+                noteErr(e);
                 if (peerClash(e) && !clashed) { clashed = true; await clearPeers(e); continue; }
                 if (onSignedOut && signedOut(e)) { var f = onSignedOut; onSignedOut = null; f(e); }
                 var wait = floodWait(e);
@@ -549,6 +577,41 @@ var TG = (function () {
         return { url: URL.createObjectURL(new Blob([buf], { type: "image/jpeg" })), bytes: buf, w: best.width, h: best.height };
     }
 
+    /* 取消下载不交给 mtcute（不给它 abortSignal）。mtcute 取消一个还没发出去的请求走 queuedRpc.removeBy，而 @fuman/utils 0.0.21 的
+     * Deque 在那里会把队列弄坏（build/fix-deps.mjs）：排着的 upload.getFile 丢了、之后重建连接抛错，下载从此没字节。改好的 Deque 只在
+     * 新安装包里有，这里让已经装着的电视（老安装包 + 自动更新上来的这份代码）也走不到那条路：
+     *   - 后台线程那边同样走不到：给了 abortSignal 的请求，连接作废（挂到后台一分钟以上）时后台线程会替它们 abort，没给就没有这回事；
+     *   - 我们的 signal 一 abort：等着的那次 next() 当场以 AbortError 结束（播放器、封面照旧当成取消），往后要的块在 throttle 那儿停住
+     *     （hold），已经在途的块下完、扔掉；mtcute 那边的迭代器排一个 return()，手上那次 next() 落定之后它的 finally 跑（ended，工人都停）。
+     * 多花的只是 abort 那一刻在途的几块（一个 DC 两条下载连接、每条三块，最多 3MB），换来的是不会再把队列弄坏。 */
+    var STOP = {};
+    function hold(signal, throttle) {
+        function never() { return new Promise(function () {}); }
+        return function (n) {
+            if (signal && signal.aborted) { return never(); }
+            var p = throttle ? throttle(n) : null;
+            if (!signal) { return p; }
+            return Promise.resolve(p).then(function (v) { return signal.aborted ? never() : v; });
+        };
+    }
+    async function* cut(it, signal) {
+        var stop = signal ? new Promise(function (resolve) {
+            if (signal.aborted) { resolve(STOP); } else { signal.addEventListener("abort", function () { resolve(STOP); }, { once: true }); }
+        }) : null;
+        try {
+            while (true) {
+                var n = it.next();
+                n.catch(function () {});          // abort 之后它才失败的话没人接，别成了「未处理的 Promise 异常」
+                var r = stop ? await Promise.race([n, stop]) : await n;
+                if (r === STOP) { var e = new Error("取消了"); e.name = "AbortError"; throw e; }
+                if (r.done) { return; }
+                yield r.value;
+            }
+        } finally {
+            try { var q = it.return(); if (q && q.catch) { q.catch(function () {}); } } catch (x) {}
+        }
+    }
+
     /* 播放器的数据源。Telegram 一次最多 512KB，请求不能跨 1MB 边界 → 起点按 512KB 对齐。
      * mtcute 的下载线程不管背压，throttle 在每块请求之前被 await（见 CLAUDE.md）。 */
     /* alt：放 Telegram 转好的那一档（altsOf 里的一项），不给就是原画 */
@@ -563,8 +626,9 @@ var TG = (function () {
         /* 文件引用（file reference）过几个小时就失效：列表开着放久了再点播放，下载报 FILE_REFERENCE_EXPIRED。
          * 重新取一次这条消息拿新的引用，再抛出去 —— 播放器的重试会用新引用重新请求。 */
         async function* guard(it) {
-            try { for await (var c of it) { yield c; } }
+            try { for await (var c of it) { fine(); yield c; } }
             catch (e) {
+                noteErr(e);
                 /* 连接作废：先重连，再抛出去让播放器重试（重试时用的是新的 client） */
                 if (remake && gone(e) && !leaving) { await reconnect(); throw e; }      // 页面正在卸载（换账号、重新加载）就不重连了
                 if (/FILE_REFERENCE|File ref/i.test(String(e && (e.message || e.text)))) {
@@ -603,11 +667,13 @@ var TG = (function () {
                 var dc = fileDc();
                 if (!dc) { return "不知道文件在哪个 DC，没动"; }
                 if (dc === await client.getPrimaryDcId()) { return "文件在主 DC" + dc + "，不拆主连接（拆了重建不成整个客户端就坏了），只重开"; }
-                await again(function () { return client.recreateDc(dc); });
+                /* 没成：多半是拆旧连接那一步抛了，拆了一半的那组还在表里（见 onBroken）—— 只能整个重来 */
+                try { await again(function () { return client.recreateDc(dc); }); }
+                catch (e) { broke("重建到 DC" + dc + " 的连接没成：" + (e && e.message)); throw e; }
                 return "DC" + dc + " 重建好了";
             },
             stream: function (offset, signal, throttle) {
-                var start = Math.floor(offset / CH) * CH, input = item.doc, p = { offset: start, fileSize: size, partSize: 512, abortSignal: signal, throttle: throttle };
+                var start = Math.floor(offset / CH) * CH, input = item.doc, p = { offset: start, fileSize: size, partSize: 512, throttle: hold(signal, throttle) };
                 /* 备选清晰度：mtcute 没把它解析成文档对象，自己拼原始的位置，DC 另外给（downloadAsIterable 收 params.dcId） */
                 if (alt) {
                     var r = altRaw();
@@ -615,7 +681,7 @@ var TG = (function () {
                     input = { _: "inputDocumentFileLocation", id: r.id, accessHash: r.accessHash, fileReference: r.fileReference, thumbSize: "" };
                     p.dcId = r.dcId;
                 }
-                return { start: start, iter: guard(client.downloadAsIterable(input, p)) };
+                return { start: start, iter: guard(cut(client.downloadAsIterable(input, p), signal)) };
             }
         };
     }
@@ -628,6 +694,8 @@ var TG = (function () {
         primaryDc: function () { return client.getPrimaryDcId(); },
         leaving: function () { return leaving; },
         signedOut: signedOut, noAccess: noAccess, gone: gone, floodWait: floodWait,
+        /* 客户端坏了、自己好不了（见 broke）：app.js 挂上重新加载，只叫一次 */
+        onBroken: function (fn) { onBroken = fn; },
         /* 连接作废之后由 app.js 叫：重连（后台线程模式才有），之后再发的请求走新连接 */
         recover: function () { return remake ? reconnect() : Promise.resolve(); },
         onSignedOut: function (fn) { onSignedOut = fn; },

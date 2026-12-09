@@ -470,8 +470,10 @@ await t("app/js：进日志和出事原因的群名、片名、文件名、搜�
       const call = src.slice(m.index, i);
       let rest = call, prev;
       do { prev = rest; rest = rest.replace(/Diag\.priv\((?:[^()]|\([^()]*(?:\([^()]*\)[^()]*)*\))*\)/g, "PRIV"); } while (rest !== prev);
-      /* 字段，不是方法；e.name（错误名）、lane.name（读的是哪一路）不是人名，r.info（封面帧的编码、耗时）不是片名，ps.info（维基的条目）是。 */
-      if (/\.(title|fileName|query|url|hostname|userId|displayName)\b(?!\()|\b(?:acct|a|cur|dup|f)\.name\b|\bps\.info\b|\br\.msg\b|\bme\.id\b|\bhost\(|字幕文件「" \+ name/.test(rest)) {
+      /* 字段，不是方法；e.name（错误名）、lane.name（读的是哪一路）不是人名，r.info（封面帧的编码、耗时）不是片名，ps.info（维基的条目）是。
+       * 音轨、字幕轨的名字是上传的人写的（12-08 一份日志里带出了一个 @用户名）：界面上的 audioLabel / subLabel / .label 不许进日志，
+       * 用名字包好了的 audioLog / subLog / .logLabel */
+      if (/\.(title|fileName|query|url|hostname|userId|displayName|label)\b(?!\()|\b(?:acct|a|cur|dup|f|t|tr)\.name\b|\b(?:audioLabel|subLabel)\(|\bps\.info\b|\br\.msg\b|\bme\.id\b|\bhost\(|字幕文件「" \+ name/.test(rest)) {
         bad.push(f + ":" + src.slice(0, m.index).split("\n").length + ": " + call.replace(/\s+/g, " ").slice(0, 140));
       }
     }

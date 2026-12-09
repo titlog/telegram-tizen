@@ -15,6 +15,8 @@ OUT="${OUT:A}"
 cd "${0:A:h}"
 TARGET=chrome69
 [ -d node_modules ] || npm ci --no-audit --no-fund
+# 依赖里已知的 bug 先就地改掉（@fuman/utils 的 Deque，见 fix-deps.mjs）；两份包都从 node_modules 读
+node fix-deps.mjs
 mkdir -p out
 # mtcute 不带 SIMD 的那份 wasm 用了 Chromium 74–75 才有的指令（非陷入的浮点转整数、符号扩展、memory.copy / fill）：
 # 2026-10-25 一台 Tizen 5.5（Chromium 69）的电视卡在「Compiling wasm function … Invalid opcode (enable with
@@ -30,3 +32,4 @@ npx esbuild src/entry.js --bundle --format=iife --target=$TARGET --loader:.wasm=
   --minify --legal-comments=none --log-level=warning --outfile="$OUT"
 # 没有 BigInt 的引擎（Tizen 5.0 = Chromium 63）用的那份，放在旁边（boot.js 看 typeof BigInt 挑）：大数换成 JSBI，见 legacy/build-legacy.mjs
 node legacy/build-legacy.mjs "${OUT:h}/tg.legacy.js"
+node fix-deps.mjs --check "$OUT" "${OUT:h}/tg.legacy.js"

@@ -38,6 +38,23 @@ var Player = (function () {
 
     function mb(n) { return (n / 1048576).toFixed(1) + "MB"; }
     function sleep(t) { return new Promise(function (r) { setTimeout(r, t); }); }
+
+    /* 声音的真采样率：MP4 的 AAC 认 ASC 里写的（条目里那个只有 16 位，96000 成了 30464，mp4.js 的 ascRate），别的照条目 / MKV / ADTS */
+    function trueRate(t) { return (t && (t.ascRate || t.rate)) || 0; }
+    /* 这台电视解不了的高采样率 AAC：12-08 以色列一台 Tizen 9（7BCX-XX89）上 96 kHz 的 AAC-LC 每部都是出画面前 DECODER_ERROR_NOT_SUPPORTED，
+     * 44.1k / 48k 的照常。app.js 不带声音放出来、证实是声音之后记下来（learnAacRate，只认 48 kHz 以上的），之后不低于这个采样率的 AAC 当成
+     * 放不了（有别的音轨换别的，没有就不带声音放、说一声），不再每部先失败一次、再传一份。按电视记，30 天后作废重学（固件可能更新） */
+    var AAC_KEY = "tg.aacRateBad.v1";
+    function aacBadRate() {
+        try { var v = JSON.parse(localStorage.getItem(AAC_KEY) || "null"); return v && v.rate > 48000 && Date.now() - v.at < 30 * 86400000 ? v.rate : 0; }
+        catch (e) { return 0; }
+    }
+    function learnAacRate(rate) {
+        var cur = aacBadRate();
+        if (!(rate > 48000) || (cur && cur <= rate)) { return false; }
+        try { localStorage.setItem(AAC_KEY, JSON.stringify({ rate: rate, at: Date.now() })); } catch (e) { return false; }
+        return true;
+    }
     function errStr(e) { return (e && (e.message || e.text || e.name)) || String(e); }
     /* 显示给用户的话（i18n.js）；node 里的离线测试没有 I18n，原样用中文 */
     var tx = typeof I18n !== "undefined" ? I18n.t : function (s) { var a = arguments; return String(s).replace(/\{(\d)\}/g, function (m, i) { return a[+i + 1]; }); };
@@ -163,6 +180,8 @@ var Player = (function () {
          * 「正在打开」：当它放不了，有别的音轨换别的，没有就无声放、提示一下。桌面 Chrome 解得了，照常放 */
         function audioOk(t) {
             if (t.codec === "flac" && /Tizen/.test(navigator.userAgent)) { t.tvNo = tx("FLAC 音轨电视解不了"); return false; }
+            var bad = aacBadRate(), r = trueRate(t);
+            if (bad && /^mp4a\.40\./.test(t.codec || "") && r >= bad) { t.tvNo = tx("{0} kHz 的 AAC 这台电视解不了", Math.round(r / 100) / 10); return false; }
             return MediaSource.isTypeSupported(t.mime);
         }
 
@@ -685,7 +704,7 @@ var Player = (function () {
             sess.moovDone = sess.ready = true;
             R("moov " + mb(m.bytes.length) + (m.cached ? "（缓存）" : m.atHead ? "（开头）" : "（文件尾）") + " " + sess.moovMs + "ms 到手，解析 " + parseMs + "ms：" +
               v.codec + " " + v.width + "x" + v.height + " " + v.n + " 帧 " + (v.keys ? v.keys.length : v.n) + " 关键帧 / " +
-              (a ? a.codec + " " + a.channels + "ch " + a.rate + "Hz" + (a.asc ? "（ASC " + a.asc + "）" : "") : opts.noAudio && sess.audios.length ? "不带声音" : "无音频") + (sess.audios.length > 1 ? "（" + sess.audios.length + " 条音轨，用 " + sess.audioKey + "）" : "") +
+              (a ? a.codec + " " + a.channels + "ch " + trueRate(a) + "Hz" + (a.asc ? "（ASC " + a.asc + "）" : "") : opts.noAudio && sess.audios.length ? "不带声音" : "无音频") + (sess.audios.length > 1 ? "（" + sess.audios.length + " 条音轨，用 " + sess.audioKey + "）" : "") +
               (sess.subT.length ? "，字幕轨 " + sess.subT.map(function (s) { return s.tr.codec + (s.tr.lang ? "/" + s.tr.lang : ""); }).join(" ") : "") +
               "，" + Math.round(mv.duration / 60) + " 分" + levelNote(v) + (notes.length ? " | " + notes.join("；") : ""));
             if (notes.length) { state("note", notes.join(tx("；"))); }
@@ -839,7 +858,7 @@ var Player = (function () {
             sess.lanes[0].win = head;
             sess.moovDone = sess.ready = true;
             R(headName(info) + (cached ? "（缓存）" : "") + " " + sess.moovMs + "ms 到手（读头" + (info.fmt === "mkv" || !info.fmt ? "和 Cues" : "和尾") + " " + ms + "ms" + (info.reads ? "，" + info.reads + " 次请求" : "") + "）：" + v.codec + " " + v.width + "x" + v.height + " / " +
-              (a ? a.codec + " " + a.channels + "ch " + a.rate + "Hz" + (a.asc ? "（ASC " + a.asc + "）" : "") : opts.noAudio && sess.audios.length ? "不带声音" : "无音频") + (sess.audios.length > 1 ? "（" + sess.audios.length + " 条音轨，用 " + sess.audioKey + "）" : "") +
+              (a ? a.codec + " " + a.channels + "ch " + trueRate(a) + "Hz" + (a.asc ? "（ASC " + a.asc + "）" : "") : opts.noAudio && sess.audios.length ? "不带声音" : "无音频") + (sess.audios.length > 1 ? "（" + sess.audios.length + " 条音轨，用 " + sess.audioKey + "）" : "") +
               (sess.subsInfo.length ? "，字幕轨 " + sess.subsInfo.map(function (t) { return t.codecId + (t.lang ? "/" + t.lang : ""); }).join(" ") : "") +
               "，" + Math.round(info.duration / 60) + " 分" + (info.fmt === "ts" ? "（" + info.pkt + " 字节一包，跳转按码率猜）" :
                 info.fmt === "frag" ? "（时长看的是" + (info.durFrom || "？") + "，" + (info.cues ? "索引 " + info.cues.src + " " + info.cues.t.length + " 个" : "没有索引，跳转按码率猜") + "）" :
@@ -1168,7 +1187,7 @@ var Player = (function () {
             return {
                 fmt: sess.fmt,
                 audio: (sess.audios || []).map(function (a) {
-                    return { key: a.key, lang: a.lang, name: a.name, codec: a.codec, channels: a.channels, ok: a.ok, why: a.why, current: a.key === sess.audioKey };
+                    return { key: a.key, lang: a.lang, name: a.name, codec: a.codec, channels: a.channels, rate: trueRate(a.tr || a.mk || {}), ok: a.ok, why: a.why, current: a.key === sess.audioKey };
                 }),
                 subs: sess.fmt === "mkv" ? sess.subsInfo.map(function (t) {
                     return { key: "s:" + t.num, lang: t.lang, name: t.name, codec: t.codecId, codecPrivate: t.codecPrivate, isDefault: t.isDefault, isForced: t.isForced };
@@ -1198,5 +1217,5 @@ var Player = (function () {
         return api;
     }
 
-    return { create: create, CH: CH, readRange: readRange };
+    return { create: create, CH: CH, readRange: readRange, learnAacRate: learnAacRate };
 })();

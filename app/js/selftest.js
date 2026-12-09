@@ -201,7 +201,7 @@
             if (!ok) { return; }
             var a0 = vid().webkitAudioDecodedByteCount;
             await wait(3000);
-            if (a0 === undefined || aacCounted === false) { R("音频：这台电视不数解码字节（AAC 也是 0），AC-3 有没有声音要听（提示「" + txt("toast") + "」）"); }
+            if (a0 === undefined || aacCounted !== true) { R("音频：" + (aacCounted === false ? "这台电视不数解码字节（AAC 也是 0）" : "前面没量到这台电视数不数解码字节（archive.org 那步没走起来）") + "，AC-3 有没有声音要听（提示「" + txt("toast") + "」）"); }
             else { check("AC-3 5.1 在解码", vid().webkitAudioDecodedByteCount > a0, "3 秒解了 " + (vid().webkitAudioDecodedByteCount - a0) + " 字节，提示「" + txt("toast") + "」"); }
             if (zh) {
                 var s = await until(function () { var t = txt("sub"); return /[\u4e00-\u9fff]/.test(t) ? t : null; }, 25000);
