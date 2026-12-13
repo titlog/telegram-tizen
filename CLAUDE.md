@@ -53,9 +53,10 @@ test/legacy-bigint.mjs  build/legacy/jsbi-bigint.js 对着原生 BigInt 随机�
 test/check-subs.mjs subs.js 校验（编码、格式、tx3g、MKV 块；PGS 和 ffmpeg 的渲染逐像素比）
 test/i18n.mjs     界面每句话都有英文、占位符对得上；app.js 里往屏幕上写的地方没有漏套 T
 test/peer-clash.mjs  会话库里存着的人和新来的撞了（唯一索引）：真的 mtcute IdbStorage + 真的 tg.js，清缓存、会话不丢
-test/recover-dc.mjs  下载停了的第 2 步：文件在主 DC 上不调 recreateDc（拆主连接重建不成整个客户端就坏了），别的 DC 照调
+test/recover-dc.mjs  下载停了的第 2 步：文件在主 DC 上不调 recreateDc（拆主连接重建不成整个客户端就坏了），别的 DC 照调（deploy / release 卡着）
+test/head-kick.mjs  读头的请求踢得动（player.js 的 readRange：从拿到的地方接着要、dead 就抛；deploy / release 卡着）
 test/apikey.mjs   API ID 从哪来、填写页：没带 / 带的被拒 / 打乱过的 / 能用，键盘真敲进输入框（假 Telegram 层，截图 logs/api-*.png）
-test/run.mjs      播放引擎桌面测试（Playwright + test/serve.mjs 限速模拟电视）
+test/run.mjs      播放引擎桌面测试（Playwright + test/serve.mjs 限速模拟电视；造出来的情况见 test/player.html 头：断流、暂停、读头断流、冻住、坏数据；PAGE= 换测试页）
 test/chrome.mjs   桌面测试用哪个 Chrome：CHROME= → 缓存里装全了的 Chrome for Testing → 系统的 Chrome（没装完的那份会 SIGABRT）
 test/web.mjs      网页链接那条路：真网站解析 → 放 → 跳转（NOXHR=1 走隐藏框）
 test/weblist.mjs  网页列表：真网站取第一页再翻两页；要登录的列表应报 needLogin
@@ -80,21 +81,23 @@ node test/check-subs.mjs                         # 改 subs.js 之后
 node test/i18n.mjs                               # 改了界面上的字之后
 node test/compat.mjs                             # 改 build/src/compat.js 之后（deploy 也跑）
 node test/peer-clash.mjs                         # 改 tg.js 的 again / login、mtcute 版本之后
-node test/recover-dc.mjs                         # 改 tg.js 数据源的 recover、mtcute 版本之后
-node test/stream-cancel.mjs                      # 改 tg.js 的下载取消（cut / hold）、onBroken 之后（deploy / release 卡着）
+node test/recover-dc.mjs                         # 改 tg.js 数据源的 recover、mtcute 版本之后（deploy / release 卡着）
+node test/head-kick.mjs                          # 改 player.js 的 readRange 之后：读头的请求踢得动（deploy / release 卡着）
+node test/stream-cancel.mjs                      # 改 tg.js 的下载取消（cut / hold）、onBroken（含主 DC 下载卡死的 soft）之后（deploy / release 卡着）
 node test/deque.mjs                              # mtcute 的请求队列改之前 / 之后对拍（build/fix-deps.mjs；deploy / release 卡着，bundle.sh 查包）
 node test/apikey.mjs                             # 改 apikey.js、填写页、登录出错的处理之后（UILANG=en 英文）
 zsh tools/deploy.sh --diag                       # 诊断日志在电视上走一遍（7 步，1 分钟）；先开 PORT=8096 node ../bilibili-tizen/tools/diag-local.mjs
 zsh tools/deploy.sh --loginexpiry                # 扫码页上后台线程的连接作废，看是不是重连、换码（3 步，2 分钟；会添加一个账号再取消）
 zsh tools/deploy.sh --samples                    # README「拿什么试」那几部片在电视上走一遍：archive.org 解析 + 1080p 连放 + 快进，Sintel MKV + 字幕，
-                                                 # 加 test/media 里两部声音条目要改写的、一段分段 MP4、暂停 6 秒再放、标成 MP4 的 TS、250MB 的分段 MP4 和两小时的 TS 跳到一半、archive.org 合集当列表、声音 / 画面解不了（32 步，2 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
+                                                 # 加 test/media 里两部声音条目要改写的、一段分段 MP4、暂停 6 秒再放、标成 MP4 的 TS、250MB 的分段 MP4 和两小时的 TS 跳到一半、archive.org 合集当列表、声音 / 画面解不了，
+                                                 # 12-13 加的：暂停 25 秒再放不当场重开、读头挂住有看门狗、冻过之后的解码出错先原样重开、画面超出电视说清楚（37 步，约 4 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --legacy                     # 在这台（有 BigInt 的）电视上强制用老电视那份 mtcute：正常那份、老那份各放同一部片子对照
 zsh tools/deploy.sh --music                      # 音乐在电视上走一遍：MP3 → FLAC（软件解）→ M4A，换歌、快进、返回接着放，<audio> 不收的 WAV / MP3 / M4A 改用 Web Audio（15 步）；先开 RATE=0 LAT=0 node test/serve.mjs
 TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下好的版本：到主页查到测试版本，tizen run 开别的应用一分多钟再开回来，应当重新加载（3 步）
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
-node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall= / ?fatal=1 / ?resume= / ?ref=1，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / report / alt / mute / slow / scan / lang / ia / wake 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
+node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / n_nomoov.mp4，见 player.html 头）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
 ```
 **自测构建（--diag / --loginexpiry / --samples / --music / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
@@ -118,7 +121,11 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   视频条目去掉 QuickTime 的 `fiel` / `chrm` 和 `clap`（`isoVideo()`，没证实是 Tizen 5.5 / 8 拒 init 段的原因）。**标成 MP4 的 MPEG-TS** 说清楚、不当出事（不放）。
   **出画面前解码出错、又没有转好的清晰度：不带声音再开一次**（`tryMute`，11-30）：放出来了 = 声音的问题，没声音放、说一声、记进偏好（`noAudio`）、当出事传一次；
   还是不行 = 画面的问题，照常报错。moov 那行带 AAC 的 ASC 字节（24kHz 的是不是 HE-AAC 还没证实）。
-  **下载停了、重开也没字节不再无限重开**：`stalled` 一级级升（重开 → 重取消息 → mtcute `recreateDc` 重建那个 DC → 放弃并说清楚），记文件 / 主连接各在哪个 DC。
+  **下载停了、重开也没字节不再无限重开**：`stalled` 一级级升（重开 → 重取消息 → mtcute `recreateDc` 重建那个 DC → 放弃并说清楚），记文件 / 主连接各在哪个 DC；
+  **文件在主 DC 上的，第 1 步刚成功过就重新加载、回来接着放**（`onBroken` 的 soft，不当出事，同一部十分钟一次，12-13）。**头到手之前也有看门狗**（`watchHead`，
+  20 秒没字节走同一个阶梯，「重开」= 踢断这次请求接着要）。**暂停时清掉卡住的起点**（以前暂停久了按接着放当场重开）。**计时器两跳隔了 5 秒以上（页面冻住）
+  那段不算卡住、不算没字节**（`clockTick`），冻过之后出画面前的解码出错原样重开一次、不当成声音的问题（cause `stale`，`tryFresh`）；状态行、放弃那几行记
+  两跳最长隔多久、`visibilityState`、SourceBuffer 忙不忙。出画面要等播放头真挪到起点上（`sess.moved`）。「N 秒没收到」不算攒够了没在要的时间（`wantIdle`）。
   **不给 mtcute `abortSignal`**（它取消排着的请求会弄坏 `@fuman/utils` 的 Deque，安装包里 `build/fix-deps.mjs` 打包前改掉了），取消在 tg.js 里做（`cut` / `hold`）；
   客户端还是坏了（重建 DC 没成、「Connection destroyed」连着来）就重新加载、回来接着放（`TG.onBroken`）。AAC 的采样率认 ASC 的；48 kHz 以上的 AAC 解不了按电视记下。
   `fatal` 之后计时器都停（`sess.dead`），读 `buffered` 走 `sbBuffered()`。→ [docs/播放引擎.md](docs/播放引擎.md)
@@ -144,7 +151,8 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
 - **README.md 是英文**（GitHub 默认展示），中文在 README.zh.md；截图两套。→ [docs/README截图.md](docs/README截图.md)
 - **电视上还没验证**：Tizen 5.0 / 5.5 / 6.x 真机；AC-3 有没有声音；换音轨重开停在原处；真遥控器的长按；下一集倒计时；切换界面语言；
   添加 / 切换 / 退出账号；在电视上用遥控器填 API ID；`<audio>` 不收的 MP3 / M4A 用 `decodeAudioData` 解不解得了（日志「改用 Web Audio 放起来了 / 也放不了」）；
-  下载卡死时哪一步让字节回来（「字节又来了」）；去掉 `fiel` / `chrm` 之后 Tizen 5.5 收不收 init 段；暂停久了再放画面不走（「接着放（暂停了…）」）。看到这些的日志再划掉。
+  下载卡死时哪一步让字节回来（「字节又来了」）；去掉 `fiel` / `chrm` 之后 Tizen 5.5 收不收 init 段；暂停久了再放画面不走（「接着放（暂停了…）」，
+  12-13 查出至少一部分是监视自己当场重开，改了之后还有没有）；主 DC 下载卡死时重新加载救不救得回来（「下载卡住了（…）：重新加载」之后出没出画面）。看到这些的日志再划掉。
 
 ## 专题（docs/）
 

@@ -167,15 +167,28 @@
         });
         /* 客户端坏了、自己好不了（tg.js 的 onBroken：mtcute 的连接表里留着拆掉的连接，每个请求都「Connection destroyed」）：以前就这么
          * 一直重试到观众自己重开应用（12-08 印度那台，两次）。现在说一声、重新加载；正在放的片子记下来，回到主页后从刚才的地方接着放 */
-        TG.onBroken(function (why) {
+        /* soft（12-13）：客户端没坏，是主 DC 上的文件下载卡死了（tg.js 的 recover 第 2 步）。只在放片子时接；同一部十分钟内重新加载过的
+         * 不再接（回 false，播放器照旧只重开、最后说下载停了），免得一部片子在重新加载里打转。重新加载之后不当出事传（这是已知的、在自救） */
+        TG.onBroken(function (why, soft) {
             var it = S.playing, back = !!(it && S.screen === "player" && it.kind !== "web" && it.kind !== "music" && it.fileKey);
+            if (soft) {
+                var last = null;
+                try { last = JSON.parse(localStorage.getItem(STUCK_KEY) || "null"); } catch (e) {}
+                if (!back) { R("下载卡住了（" + why + "），可现在没在放片子：不重新加载"); return false; }
+                if (last && last.k === it.fileKey && Date.now() - last.at < 10 * 60000) {
+                    R("下载卡住了（" + why + "），这部 " + Math.round((Date.now() - last.at) / 1000) + " 秒前已经为它重新加载过一次：这次不重新加载");
+                    return false;
+                }
+                try { localStorage.setItem(STUCK_KEY, JSON.stringify({ k: it.fileKey, at: Date.now() })); } catch (e) {}
+            }
             /* 停下（存进度）：等重新加载那两秒里接着放的话，短片会放到「看完了」、回来从头放 */
             if (back) { stopPlayback(); }
             /* 出事等重新加载之后再报（Diag.incident 要先等 8 秒，这边等不了）：日志那一圈 pagehide 时存下，重新加载之后传的那份里有这几行 */
-            Store.setReopen(back ? it.fileKey : "", why);
-            R("和 Telegram 的连接坏了，重新连不上（" + why + "）：重新加载" + (back ? "，回来接着放" : ""));
-            toast(T("和 Telegram 的连接坏了，正在重新打开…"), 4000);
+            Store.setReopen(back ? it.fileKey : "", why, soft);
+            R((soft ? "下载卡住了（" + why + "）" : "和 Telegram 的连接坏了，重新连不上（" + why + "）") + "：重新加载" + (back ? "，回来接着放" : ""));
+            toast(soft ? T("下载卡住了，重新连一下 Telegram…") : T("和 Telegram 的连接坏了，正在重新打开…"), 4000);
             setTimeout(function () { location.reload(); }, 2000);
+            return true;
         });
         /* 不要收藏夹（用户 2026-10-01：习惯用自己建的一个群）。上次的来源直接开；第一次用就等探测到第一个有视频的。 */
         var last = Store.lastSource();
@@ -201,10 +214,12 @@
 
     /* 上次是客户端坏了才重新加载的（TG.onBroken）：这时当出事传（那一圈里有重新加载之前的几行）；那时在放的片子从播放记录里找回来，
      * 从刚才的地方接着放（进度是那时存的） */
+    var STUCK_KEY = "tg.stuckReload.v1";
     async function reopenAfterBroken() {
         var m = Store.takeReopen(), k = m && m.k;
         if (!m) { return; }
-        Diag.incident("和 Telegram 的连接坏了，重新加载了：" + m.why);
+        if (m.soft) { R("上次是主 DC 的下载卡住了才重新加载的（" + m.why + "）"); }
+        else { Diag.incident("和 Telegram 的连接坏了，重新加载了：" + m.why); }
         if (!k) { return; }
         var h = Store.history().filter(function (x) { return x.k === k && x.chat; })[0], r = null;
         if (h) { try { r = await TG.byRefs([h]); } catch (e) { R("重新加载后接着放：找不回那部片子（" + errStr(e) + "）"); return; } }
@@ -1224,7 +1239,24 @@
         else if (phase === "playing") { spin(false); }
         else if (phase === "note") { toast(msg, 5000); }
         else if (phase === "ended") { onEnded(); }
-        else if (phase === "error") { if (!tryAlt(cause) && !tryMute(cause, msg)) { showError(msg, known); } }
+        else if (phase === "error") {
+            /* 页面冻过之后的解码出错（player.js 的 fatal，cause "stale"）：原样重开一次；重开之后还是出错，就当普通的出画面前解码出错 */
+            if (cause === "stale" && tryFresh(msg)) { return; }
+            if (cause === "stale") { cause = "decode"; }
+            if (!tryAlt(cause) && !tryMute(cause, msg)) { showError(msg, known); }
+        }
+    }
+    /* 2026-12-13：12-10 一台 Tizen 10（SZ9D-29HS）页面冻了 9.5 分钟，醒来出画面前 code=4，被当成「电视解不了声音」不带声音再开 ——
+     * 放出来的话这部片子以后一直没声音（noAudio 记在这部片子上）；五次里观众每次都几秒内带声音重放、放出来了。冻过的不归到声音或画面，
+     * 带着原来的音轨、原来的清晰度原样重开一次（同一部片子这次播放里只一次） */
+    function tryFresh(msg) {
+        var it = S.playing;
+        if (!it || it.kind === "web" || S.shown || S.freshTry || player !== mse) { return false; }
+        S.playGen++;          // 出错那次的 open() 后面再 reject，别让它把错误又报出来
+        S.freshTry = true;
+        R("出画面前解码出错（" + msg + "），这之前页面冻过：不当成声音或画面的问题，原样重开一次");
+        play(it, { reopen: true, startAt: S.startAt || 0, fresh: true });
+        return true;
     }
 
     /* ---------- Telegram 转好的清晰度（tg.js 的 altsOf）----------
@@ -1271,7 +1303,17 @@
         var it = S.playing;
         /* 网页链接重开要重新解析（playWeb 不带 opts），只管 Telegram 的原画 */
         if (!it || it.kind === "web" || S.shown || S.alt || cause !== "decode" || player !== mse) { return false; }
-        if (S.muteTry) { R("不带声音也放不了（" + msg + "）：不是声音的问题"); return false; }
+        if (S.muteTry) {
+            R("不带声音也放不了（" + msg + "）：不是声音的问题");
+            /* 画面超出了这台电视（按编码问说认、带上宽高再问说不认，12-11 一台 Tizen 5.5 的 4K 10 位 HEVC）：说清楚，不当出事 */
+            var big = mse.beyondTv();
+            if (big) {
+                R("这条视频轨（" + big.what + "）按编码问电视说认，带上宽高再问说不认（" + big.sized + "）：画面超出了这台电视，当成电视的限制，不当出事");
+                showError(T("这台电视解不了这部片子的画面（{0}）", big.what), true);
+                return true;
+            }
+            return false;
+        }
         var cur = (S.tracks && S.tracks.audio || []).filter(function (a) { return a.current; })[0];
         if (!cur) { return false; }
         S.playGen++;          // 带声音那次的 open() 后面再 reject，别让它把错误又报出来
@@ -1316,7 +1358,8 @@
         }
         spinS.lastBytes = p.bytes; spinS.lastT = now;
         if (now - spinS.at < 3000) { return; }
-        var note = p.idle > 8000 && p.ahead < 10 ? T("网络没有数据（{0} 秒），正在重试…", Math.round(p.idle / 1000))
+        /* 「正在重试」只在播放器真的在重开 / 升级时写（p.retrying）：以前头到手之前一个字节不来也这么写，其实谁都没在试（12-13） */
+        var note = p.idle > 8000 && p.ahead < 10 ? (p.retrying ? T("网络没有数据（{0} 秒），正在重试…", Math.round(p.idle / 1000)) : T("网络没有数据（{0} 秒）", Math.round(p.idle / 1000)))
                  : mbStr(p.bytes) + (spinS.rate >= 0 ? " · " + spinS.rate.toFixed(1) + " MB/s" : "");
         $("spin-text").innerHTML = esc(spinS.base) + "<div class='sub'>" + esc(note) + "</div>";
     }
@@ -1352,8 +1395,8 @@
         $("ov-title").textContent = it.title;
         if (!again) { resetSubs(it); }
         showOverlay();
-        spin(true, again ? (opts.alt !== undefined ? T("换清晰度…") : opts.noAudio ? T("正在打开…") : T("换音轨…")) : T("正在打开…"));
-        if (!again) { S.muteTry = null; }
+        spin(true, again ? (opts.alt !== undefined ? T("换清晰度…") : opts.noAudio || opts.fresh ? T("正在打开…") : T("换音轨…")) : T("正在打开…"));
+        if (!again) { S.muteTry = null; S.freshTry = false; }
         var p = Store.getProgress(it.fileKey);
         var startAt = again ? opts.startAt : p && !p.done && p.t > 20 ? p.t : 0;
         S.startAt = startAt;
@@ -1380,7 +1423,7 @@
         if (!web) {
             /* 类型和扩展名照写（不是隐私）：「不认识的文件格式」那几份上传分不出是 AVI 还是 TS，就差这个 */
             var ext = (/\.([a-z0-9]{2,4})$/i.exec(it.fileName || "") || [])[1], kind = [it.mime || "", ext ? "." + ext : ""].filter(Boolean).join(" ");
-            R((again ? (opts.alt !== undefined ? "换清晰度重开「" : opts.noAudio ? "不带声音重开「" : "换音轨重开「") : "播放「") + Diag.priv(it.title) + "」" + fmtSize(it.size) + " " + fmtTime(it.duration) + (it.asFile ? "（文件 " + Diag.priv(it.fileName || it.mime) + "）" : "") +
+            R((again ? (opts.alt !== undefined ? "换清晰度重开「" : opts.noAudio ? "不带声音重开「" : opts.fresh ? "原样重开「" : "换音轨重开「") : "播放「") + Diag.priv(it.title) + "」" + fmtSize(it.size) + " " + fmtTime(it.duration) + (it.asFile ? "（文件 " + Diag.priv(it.fileName || it.mime) + "）" : "") +
               (kind ? "，" + kind : "") +
               (startAt ? "，从 " + fmtTime(startAt) + (again ? "" : " 接着放") : "") + (moov ? "，" + (moov.mkv ? "MKV 头" : moov.ts ? "MPEG-TS 头" : moov.bytes ? "moov" : "缓存是空的（1.2.13 存坏的 TS 头），不用；") + (moov.mkv || moov.ts || moov.bytes ? "有缓存" : "") : "") + (opts.audio || pref.audio ? "，音轨 " + (opts.audio || pref.audio) : "") +
               (it.alts && it.alts.length ? "，备选清晰度 " + it.alts.map(altName).join(" / ") : "") +

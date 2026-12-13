@@ -1,4 +1,4 @@
-/* tg.js 数据源的下载取消不交给 mtcute（cut / hold），和客户端坏了时叫 onBroken（broke）。假客户端跑真的 app/js/tg.js：
+/* tg.js 数据源的下载取消不交给 mtcute（cut / hold），和客户端坏了时叫 onBroken（broke；主 DC 的下载卡死叫 soft 的，12-13）。假客户端跑真的 app/js/tg.js：
  *   node test/stream-cancel.mjs
  * 为什么：@fuman/utils 0.0.21 的 Deque 在 mtcute 取消一个还没发出去的请求时把队列弄坏（build/fix-deps.mjs）。老安装包里的 mtcute
  * 没改好，自动更新上来的 tg.js 要做到一个 abortSignal 都不交给 mtcute，取消照样当场生效、不再往下要块；重建 DC 没成、或者
@@ -179,6 +179,60 @@ await t('「Connection destroyed」连着来、隔了 15 秒以上、中间没�
   } finally { Date.now = realNow; }
 });
 
+/* 主 DC 上的文件下载卡死（12-10…13 三台 1.2.20：重新取消息 1–7 秒就回来了，下载那组连接一个字节都不给；重开应用 6 秒就出画面）：
+ * 第 2 步在第 1 步刚成功过时请 app.js 重新加载（onBroken 的 soft），不调 recreateDc；第 1 步没成过（多半断网）的不请；app.js 不接的照旧只重开、onBroken 留着 */
+const msgOn = (dc) => async () => [{ id: 1, chat: { id: 1 }, media: { dcId: dc } }];
+await t('主 DC 上的文件：第 1 步刚取到过消息，第 2 步请 app.js 重新加载（soft），不拆主连接', async () => {
+  let rec = 0;
+  const st = fakeClient({ getMessages: msgOn(2), recreate: async () => { rec++; } }), TG = await load(st);
+  const got = [];
+  TG.onBroken((why, soft) => { got.push([why, soft]); return true; });
+  const src = TG.source(item(2));
+  assert.match(await src.recover(1), /取到了，文件在 DC2/);
+  const r = await src.recover(2);
+  assert.equal(rec, 0, '主 DC 不该 recreateDc');
+  assert.equal(got.length, 1);
+  assert.equal(got[0][1], true, '不是 soft');
+  assert.match(got[0][0], /主 DC2/);
+  assert.match(r, /重新加载/);
+});
+await t('主 DC 上的文件：第 1 步没成过（像断网）—— 不请重新加载，只重开', async () => {
+  const st = fakeClient({ getMessages: async () => { throw new Error('15 秒没回'); } }), TG = await load(st);
+  const got = [];
+  TG.onBroken((why, soft) => { got.push(soft); return true; });
+  const src = TG.source(item(2));
+  await assert.rejects(src.recover(1));
+  const r = await src.recover(2);
+  assert.equal(got.length, 0, '断网时不该重新加载');
+  assert.match(r, /只重开.*不重新加载/);
+});
+await t('主 DC 上的文件：第 1 步成功是 90 秒以前的事 —— 不请', async () => {
+  let now = 1e12;
+  const realNow = Date.now;
+  Date.now = () => now;
+  try {
+    const st = fakeClient({ getMessages: msgOn(2) }), TG = await load(st);
+    const got = [];
+    TG.onBroken((why, soft) => { got.push(soft); return true; });
+    const src = TG.source(item(2));
+    await src.recover(1);
+    now += 91000;
+    assert.match(await src.recover(2), /只重开/);
+    assert.equal(got.length, 0);
+  } finally { Date.now = realNow; }
+});
+await t('app.js 不接 soft（回 false）：照旧只重开，onBroken 留着，之后真坏了照样叫得到', async () => {
+  const st = fakeClient({ getMessages: msgOn(2), recreate: async () => { throw new Error("Cannot read properties of undefined (reading 'sent')"); } }), TG = await load(st);
+  const got = [];
+  TG.onBroken((why, soft) => { got.push(soft); return !soft ? true : false; });
+  const src = TG.source(item(2));
+  await src.recover(1);
+  assert.match(await src.recover(2), /只重开/);
+  assert.deepEqual(got, [true]);
+  await assert.rejects(TG.source(item(4)).recover(2), /reading 'sent'/);
+  assert.deepEqual(got, [true, false], '不接 soft 之后 onBroken 没留住');
+});
+
 await t('noAccess 认得「Peer with username … was not found」，不认数字编号的缓存缺失', async () => {
   const st = fakeClient({}), TG = await load(st);
   assert.ok(TG.noAccess(new Error('Peer with username -1003540660263#407 was not found')));
@@ -186,4 +240,4 @@ await t('noAccess 认得「Peer with username … was not found」，不认数�
 });
 
 if (failures) { console.log(`\n✗ ${failures} 项失败`); process.exit(1); }
-console.log('\n✓ 下载取消、客户端坏了 全部通过');
+console.log('\n✓ 下载取消、客户端坏了、主 DC 下载卡死 全部通过');

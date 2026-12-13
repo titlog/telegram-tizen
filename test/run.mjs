@@ -1,5 +1,6 @@
 /* 在 Playwright 的 Chromium 里跑 test/player.html，每个文件一轮。先开 test/serve.mjs。
- *   node test/run.mjs media/a_h264_fast.mp4 [media/b.mp4?start=30 …] */
+ *   node test/run.mjs media/a_h264_fast.mp4 [media/b.mp4?start=30 …]
+ *   PAGE=别的页面.html：换一个测试页（比如临时拿上一版 player.js 做对照的副本） */
 import os from 'node:os';
 import { createRequire } from 'node:module';
 import { chromePath } from './chrome.mjs';
@@ -24,7 +25,7 @@ for (const arg of process.argv.slice(2)) {
       if (t.includes('DONE') || t.includes('open 失败')) { clearTimeout(timer); resolve(); }
     });
     page.on('pageerror', e => console.log('  pageerror ' + e.message));
-    await page.goto(`http://localhost:${PORT}/test/player.html?f=${encodeURIComponent(f)}${qs ? '&' + qs : ''}`);
+    await page.goto(`http://localhost:${PORT}/test/${process.env.PAGE || 'player.html'}?f=${encodeURIComponent(f)}${qs ? '&' + qs : ''}`);
   });
   await page.close();
 }

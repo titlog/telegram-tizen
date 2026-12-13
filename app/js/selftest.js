@@ -237,9 +237,32 @@
         catch (e) { check(what, false, "取不到 " + name + "（先开 RATE=0 LAT=0 node test/serve.mjs）：" + (e && e.message)); return; }
         var it = { key: "selftest:" + name, fileKey: "selftest:" + name, title: name + "（自测）", fileName: name, asFile: true, size: src.size,
                    duration: 12, date: new Date(), msg: { id: 0, chat: { id: 0 } }, info: { year: "", rating: "", director: "" }, mime: "video/mp4", http: url };
+        /* expect.headHang（12-13）：头到手之前第一个不从 0 开始的请求（moov 在文件尾那一跳）一直挂着、一个字节不给，直到被踢断 ——
+         * 读头的看门狗 20 秒后要「重开读取」，之后放得起来（12-11 两台「跳到 452.5MB 去读」之后 39–101 秒没下文） */
+        if (expect.headHang) {
+            var inner = src, hung = false;
+            src = Object.assign({}, inner, { stream: function (offset, signal, throttle) {
+                if (!hung && offset > 0) {
+                    hung = true;
+                    return { start: Math.floor(offset / Player.CH) * Player.CH, iter: (async function* () {
+                        await new Promise(function (r) { if (signal.aborted) { r(); } else { signal.addEventListener("abort", r, { once: true }); } });
+                        var ab = new Error("自测：挂住的请求被踢断"); ab.name = "AbortError"; throw ab;
+                    })() };
+                }
+                return inner.stream(offset, signal, throttle);
+            } });
+        }
         TG.source = function (x) { return x.http ? src : orig(x); };
         var incidents = [], origIncident = Diag.incident;
         Diag.incident = function (r) { incidents.push(r); origIncident(r); };
+        /* 播放器的日志（app.js 交给 Log.report("player", …)）也留一份，结果里数 */
+        var logs = [], origReport = Log.report;
+        Log.report = function (k, m) { logs.push(String(m)); return origReport.apply(Log, arguments); };
+        function logged(re) { return logs.filter(function (l) { return re.test(l); }).length; }
+        /* expect.tooBig（12-13）：按编码问照实说，带上宽高再问一律说不认 —— 冒充 12-11 那台 Tizen 5.5 解不了 4K 10 位 HEVC */
+        var origIts = MediaSource.isTypeSupported;
+        if (expect.tooBig) { MediaSource.isTypeSupported = function (m) { return /;\s*width=/.test(m) ? false : origIts.call(MediaSource, m); }; }
+        var froze = false;
         /* expect.corrupt = "audio" / "video"：这一部那一路第一段媒体数据之后的都换成长度只有 4 的盒子（不合法），电视的 MSE 当场解析出错
          * —— 冒充 11-29 那台 Tizen 8 上一进去就 DECODER_ERROR_NOT_SUPPORTED 的声音。放完还原 */
         var addSB = MediaSource.prototype.addSourceBuffer, appendSB = SourceBuffer.prototype.appendBuffer;
@@ -248,7 +271,11 @@
             Store.setPrefs(it.fileKey, { noAudio: undefined, alt: undefined });
             MediaSource.prototype.addSourceBuffer = function (mime) { var sb = addSB.call(this, mime); sb.__kind = /^audio/.test(mime) ? "audio" : "video"; sb.__n = 0; return sb; };
             SourceBuffer.prototype.appendBuffer = function (buf) {
-                if (this.__kind === expect.corrupt && ++this.__n > 1) { var j = new Uint8Array(Math.max(64, buf.byteLength || 0)); for (var k = 3; k < j.length; k += 4) { j[k] = 4; } return appendSB.call(this, j); }
+                if (this.__kind === expect.corrupt && ++this.__n > 1) {
+                    /* expect.freeze：第一段坏数据进去之前把主线程堵这么久（冒充 12-10 SZ9D-29HS 页面冻了 9.5 分钟、醒来就是 code=4），只一次 */
+                    if (expect.freeze && !froze) { froze = true; var until0 = Date.now() + expect.freeze; while (Date.now() < until0) {} }
+                    var j = new Uint8Array(Math.max(64, buf.byteLength || 0)); for (var k = 3; k < j.length; k += 4) { j[k] = 4; } return appendSB.call(this, j);
+                }
                 return appendSB.call(this, buf);
             };
         }
@@ -258,7 +285,13 @@
             window.__app.play(it);
             if (expect.corrupt === "video") {
                 var shown = await until(function () { return document.getElementById("perr").style.display === "block" ? true : null; }, 40000);
-                check(what, !!shown && incidents.length === 1, "错误「" + txt("perr") + "」，上传 " + incidents.length + " 次" + (incidents.length ? "：" + incidents.join(" / ") : ""));
+                if (expect.tooBig) {
+                    /* 带声音、不带声音都解码出错，带宽高问电视说不认：说清楚是画面超出了这台电视、不放留 issue 的码、不当出事 */
+                    check(what, !!shown && /画面|picture|imagen|imagem/.test(txt("perr")) && !document.querySelector("#perr .report") && !incidents.length,
+                          "错误「" + txt("perr") + "」" + (document.querySelector("#perr .report") ? "，放了留 issue 的码" : "") + "，上传 " + incidents.length + " 次" + (incidents.length ? "：" + incidents.join(" / ") : ""));
+                } else {
+                    check(what, !!shown && incidents.length === 1, "错误「" + txt("perr") + "」，上传 " + incidents.length + " 次" + (incidents.length ? "：" + incidents.join(" / ") : ""));
+                }
                 await backHome();
                 return;
             }
@@ -270,9 +303,13 @@
                 await backHome();
                 return;
             }
-            var ok = await until(playing(1), 30000);
-            check(what, !!ok && (!expect.corrupt || /声音|sound|sonido|som/.test(txt("toast")) && incidents.some(function (r) { return /不带声音放出来了/.test(r); })),
-                  ok ? (Date.now() - t0) + "ms 走起来，" + vid().videoWidth + "x" + vid().videoHeight + "，提示「" + txt("toast") + "」" + (expect.corrupt ? "，出事 " + incidents.length + " 次：" + incidents.join(" / ") : "") : "30 秒没走起来：" + stateNow());
+            var ok = await until(playing(1), expect.headHang ? 50000 : 30000);
+            /* freeze：冻过之后的解码出错先原样重开一次（不当成声音的问题），重开之后还是坏的，才走「不带声音」那条路 */
+            var fresh = expect.freeze ? logged(/这之前页面冻过/) >= 1 && logged(/原样重开「/) === 1 : true;
+            var watched = expect.headHang ? logged(/读文件头 20 秒一个字节都没来/) : -1;
+            check(what, !!ok && fresh && (!expect.headHang || watched >= 1) && (!expect.corrupt || /声音|sound|sonido|som/.test(txt("toast")) && incidents.some(function (r) { return /不带声音放出来了/.test(r); })),
+                  ok ? (Date.now() - t0) + "ms 走起来，" + vid().videoWidth + "x" + vid().videoHeight + "，提示「" + txt("toast") + "」" + (expect.corrupt ? "，出事 " + incidents.length + " 次：" + incidents.join(" / ") : "") +
+                       (expect.freeze ? "，冻过之后原样重开 " + logged(/原样重开「/) + " 次" : "") + (expect.headHang ? "，看门狗重开读取 " + watched + " 次" : "") : (expect.headHang ? 50 : 30) + " 秒没走起来：" + stateNow());
             if (ok && expect.jump) {
                 /* 往后跳到一半（没下载到的地方）：落到目标附近、走起来。大的分段 MP4 照索引 / 按码率猜，TS 按码率猜 ——
                  * 起点要等第一个关键帧拆出来，1.2.16 以前这时下载按旧播放头算「前方够了」，一个字节都不读（11-30 桌面发现） */
@@ -284,6 +321,24 @@
                 check(what.replace(/放起来.*$/, "") + "：跳到一半，落到附近、接着放", !!at && walked > 0.8,
                       at ? (Date.now() - tj) + "ms 落在 " + at.toFixed(1) + "（目标 " + to.toFixed(1) + "），之后 1.5 秒走了 " + walked.toFixed(1) + " 秒" : "30 秒没落到：" + stateNow());
             }
+            if (ok && expect.longPause) {
+                /* 暂停 25 秒再接着放（12-13）：前面攒够了、字节停着，暂停前让播放头停一下（playbackRate 0，电视不认就算了）——
+                 * 12-10 7hxy3b23：暂停几分钟再按接着放，监视当场判「卡了 20 秒」重开、扔掉攒好的缓冲。接着放之后 3 秒内要走、不能有「卡了 20 秒」 */
+                await wait(4000);
+                var rate0 = false;
+                try { vid().playbackRate = 0; rate0 = vid().playbackRate === 0; } catch (e) {}
+                await wait(300);
+                press(13);
+                try { vid().playbackRate = 1; } catch (e) {}
+                await wait(25000);
+                var from = logs.length, b2 = vid().currentTime, t2 = Date.now();
+                press(13);
+                var go2 = await until(function () { return vid().currentTime > b2 + 0.5 && !vid().paused ? true : null; }, 3000);
+                await wait(1500);
+                var re2 = logs.slice(from).filter(function (l) { return /卡了 20 秒/.test(l); }).length;
+                check("暂停 25 秒（前面攒够了）再接着放：3 秒内走起来、没有当场重开", !!go2 && !re2,
+                      (go2 ? (Date.now() - t2) + "ms 走起来" : "3 秒没走：" + stateNow()) + "，接着放之后「卡了 20 秒」" + re2 + " 次，暂停那行 " + logged(/^暂停 t=/) + " 行" + (rate0 ? "" : "（这台不认 playbackRate 0）"));
+            }
             if (ok && expect.pause) {
                 /* 暂停 6 秒再接着放（11-21 一台 Tizen 5.5：暂停几分钟再放，画面不走、20 秒后监视重开才好）：接着放 3 秒内播放头要走。
                  * 日志里那行「接着放（暂停了…）」写着按下时、2 秒后的 readyState 和各轨缓冲 */
@@ -294,7 +349,10 @@
                 check("暂停 6 秒再接着放，3 秒内走起来", !!go, go ? (Date.now() - t1) + "ms，" + b.toFixed(1) + " → " + vid().currentTime.toFixed(1) : "没走：" + stateNow() + "，readyState " + vid().readyState);
             }
             await backHome();
-        } finally { TG.source = orig; Diag.incident = origIncident; MediaSource.prototype.addSourceBuffer = addSB; SourceBuffer.prototype.appendBuffer = appendSB; }
+        } finally {
+            TG.source = orig; Diag.incident = origIncident; MediaSource.prototype.addSourceBuffer = addSB; SourceBuffer.prototype.appendBuffer = appendSB;
+            Log.report = origReport; MediaSource.isTypeSupported = origIts;
+        }
     }
 
     async function samplesRun() {
@@ -343,6 +401,12 @@
             /* 出画面前解码出错、没有备选（11-29）：声音坏了 → 不带声音放起来、说一声；画面坏了 → 不带声音也放不了、照常报错 */
             await localPlay("a_h264_fast.mp4", "声音解不了 → 不带声音放起来、说一声", { corrupt: "audio" });
             await localPlay("a_h264_fast.mp4", "画面解不了 → 不带声音也放不了、照常报错", { corrupt: "video" });
+            /* 12-13 的几处（诊断日志 12-10…13）：暂停久了再放不当场重开；读头的请求挂住有看门狗；冻过之后的解码出错先原样重开；
+             * 画面超出电视按尺寸问的能力，说清楚、不当出事 */
+            await localPlay("a_h264_fast.mp4", "放起来（下面接着测暂停 25 秒）", { longPause: true });
+            await localPlay("b_h264_moovend.mp4", "读文件头的请求挂住 → 20 秒后看门狗重开读取、放起来", { headHang: true });
+            await localPlay("a_h264_fast.mp4", "冻过之后出画面前解码出错 → 先原样重开一次，再不带声音放起来", { corrupt: "audio", freeze: 7000 });
+            await localPlay("a_h264_fast.mp4", "画面超出这台电视（带宽高问说不认）→ 说清楚、不当出事", { corrupt: "video", tooBig: true });
         } catch (e) { R("中止：" + (e && e.message)); }
         R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
     }

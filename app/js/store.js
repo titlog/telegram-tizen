@@ -93,9 +93,9 @@ var Store = (function () {
     }
 
     /* 客户端坏了、重新加载（app.js 的 TG.onBroken）：为什么（重新加载之后当出事传）、正在放的那部（fileKey，回到主页后接着放）。
-     * 只认 5 分钟以内的，读一次就删 */
+     * soft：只是主 DC 的下载卡死了（12-13），回来不当出事传。只认 5 分钟以内的，读一次就删 */
     var RKEY = mine("tg.reopen.v1");
-    function setReopen(k, why) { write(RKEY, { k: k || "", why: why || "", at: Date.now() }); }
+    function setReopen(k, why, soft) { write(RKEY, { k: k || "", why: why || "", at: Date.now(), soft: !!soft }); }
     function takeReopen() {
         var r = read(RKEY, null);
         try { localStorage.removeItem(RKEY); } catch (e) {}

@@ -88,24 +88,35 @@ var Player = (function () {
         }
     };
 
-    /* 一次性读 [off, off+len)（MKV 的头和 Cues、MP4 里挤在一起的字幕样本）。throttle 卡住只发需要的那几块请求（同 cover.js）。 */
-    async function readRange(source, off, len) {
+    /* 一次性读 [off, off+len)（MKV 的头和 Cues、MP4 里挤在一起的字幕样本）。throttle 卡住只发需要的那几块请求（同 cover.js）。
+     * ctl（读文件头时播放器给的，2026-12-13）：onBytes(n) 每来一块报一次（「最后一个字节」的钟要走）；kick 由这里挂上，看门狗叫它 =
+     * 断掉这次请求、从已经拿到的地方重新要（以前头到手之前一个字节都不来就一直等：12-11 两台「跳到 452.5MB 去读」之后 39–101 秒没下文）；
+     * dead = 不要了（放弃），被踢时抛出去 */
+    async function readRange(source, off, len, ctl) {
         var size = Math.min(len, source.size - off);
         if (size <= 0) { return new Uint8Array(0); }
-        var ac = new AbortController(), n = 0, need = 0;
-        var st = source.stream(off, ac.signal, function () { return n++ < need ? Promise.resolve() : new Promise(function () {}); });
-        need = Math.ceil((off + size - st.start) / CH);
-        var out = new Uint8Array(size), pos = st.start;
-        try {
-            for await (var c of st.iter) {
-                var s = Math.max(off, pos), e = Math.min(off + size, pos + c.length);
-                if (e > s) { out.set(c.subarray(s - pos, e - pos), s - off); }
-                pos += c.length;
-                if (pos >= off + size) { break; }
-            }
-        } finally { ac.abort(); }
-        if (pos < off + size) { throw new Error(tx("没读够（{0}/{1}）", pos, off + size)); }
-        return out;
+        var out = new Uint8Array(size), have = off;
+        while (true) {
+            var ac = new AbortController(), n = 0, need = 0, kicked = false;
+            if (ctl) { ctl.kick = function () { kicked = true; ac.abort(); }; }
+            var st = source.stream(have, ac.signal, function () { return n++ < need ? Promise.resolve() : new Promise(function () {}); });
+            need = Math.ceil((off + size - st.start) / CH);
+            var pos = st.start;
+            try {
+                for await (var c of st.iter) {
+                    var s = Math.max(have, pos), e = Math.min(off + size, pos + c.length);
+                    if (e > s) { out.set(c.subarray(s - pos, e - pos), s - off); have = e; }
+                    pos += c.length;
+                    if (ctl && ctl.onBytes) { ctl.onBytes(c.length); }
+                    if (pos >= off + size) { break; }
+                }
+            } catch (err) {
+                if (!kicked) { throw err; }
+            } finally { ac.abort(); }
+            if (have >= off + size) { return out; }
+            if (!kicked) { throw new Error(tx("没读够（{0}/{1}）", have, off + size)); }
+            if (ctl && ctl.dead) { throw new Error(tx("下载停了")); }
+        }
     }
 
     /* 选音轨：要的那条（换音轨时 app 给的）→ 文件标的默认那条 → 第一条放得了的 */
@@ -121,6 +132,39 @@ var Player = (function () {
 
         var lastPhase = "";
         function knownErr(msg) { var e = new Error(msg); e.known = true; return e; }
+
+        /* 页面被冻住 / 计时器被拖慢（2026-12-13）：12-10…13 四份 1.2.20 的日志里状态行 30 秒一行变成 37–101 秒一行、有一段 9 分钟一行都没有，
+         * 15 秒的定时器 57 秒才跑；醒来那一下监视把冻住的那几分钟全算成「卡住」「没字节」，一路升级到「下载停了，检查网络」，或者把随后的
+         * 解码出错当成「电视解不了声音」。每个会话的计时器（监视、出画面检测、读头看门狗）每跳记一次（clockTick）：两跳隔了 FROZEN 以上，
+         * 这段时间从「最后一个字节」「上次重开」「攒够了没在要」「卡住起点」里扣掉（往后挪），最长的间隔记下来（fatal、状态行、放弃那行写它） */
+        var FROZEN = 5000;
+        function visState() { try { return document.visibilityState || "?"; } catch (e) { return "?"; } }
+        function clockTick(sess, now) {
+            var gap = sess.tickAt ? now - sess.tickAt : 0;
+            sess.tickAt = now;
+            if (gap > (sess.maxGap || 0)) { sess.maxGap = gap; }
+            if (gap > (sess.winGap || 0)) { sess.winGap = gap; }
+            if (gap <= FROZEN) { return 0; }
+            sess.lastByteAt = Math.min(now, sess.lastByteAt + gap);
+            if (sess.reopenAt) { sess.reopenAt = Math.min(now, sess.reopenAt + gap); }
+            if (sess.gatedAt) { sess.gatedAt = Math.min(now, sess.gatedAt + gap); }
+            sess.freezes = (sess.freezes || 0) + 1;
+            if (sess.freezes <= 3) {
+                R("计时器 " + (gap / 1000).toFixed(1) + " 秒没跑（页面 " + visState() + "，" + (video.paused ? "暂停着" : "在放") + "）：这段不算卡住、不算没字节" +
+                  (sess.freezes === 3 ? "（再有就只在状态行里数）" : ""));
+            }
+            return gap;
+        }
+        /* 现场：计时器两跳最长隔了多久（win：这一段状态行以来；不然打开以来）、页面看不看得见、哪条 SourceBuffer 在忙 */
+        function scene(sess, win) {
+            var g = (win ? sess.winGap : Math.max(sess.maxGap || 0, sess.tickAt ? performance.now() - sess.tickAt : 0)) || 0, busy = [];
+            sess.tracks.forEach(function (T) { try { if (T.sb && T.sb.updating) { busy.push(T.tr.kind); } } catch (e) {} });
+            return "，计时器两跳最长隔 " + (g / 1000).toFixed(1) + "s" + (sess.freezes ? "（冻过 " + sess.freezes + " 次）" : "") + "，页面 " + visState() +
+                   "，SourceBuffer " + (busy.length ? busy.join("/") + " 在忙" : "空闲");
+        }
+        /* 多久没要到字节：从「最后一个字节」和「攒够了、gate 不要」里晚的那个算 —— 前方攒够 60 秒时 gate 不发请求，那段不是在等网络
+         * （12-11 argqyhkx 报「272 秒一个字节都没收到」，前 110 秒是攒够了没在要；7hxy3b23 的「1222 秒」大半也是） */
+        function wantIdle(sess, now) { return now - Math.max(sess.lastByteAt || sess.t0, sess.gatedAt || 0); }
         /* 视频轨这台电视放不了（编码不认、加密、压缩过）：cause = "codec"，app.js 拿它决定要不要改放 Telegram 转好的清晰度
          * （屏幕上的话已经翻译过，app 不能靠字面判断） */
         function codecErr(msg) { var e = knownErr(msg); e.cause = "codec"; return e; }
@@ -238,11 +282,23 @@ var Player = (function () {
             S.dead = true;
             var e = video.error;
             var msg = tx("播放器出错") + " code=" + (e ? e.code : "?") + " " + (e && e.message ? e.message : "") + " @" + video.currentTime.toFixed(2);
+            /* 冻住之后的第一件事可能就是这个错误（计时器还没跑过一跳）：现在离上一跳多久也算进去 */
+            var gap = Math.max(S.maxGap || 0, S.tickAt ? performance.now() - S.tickAt : 0);
             /* 出画面之前的「stream parsing failed. Data size=N」：N 是哪条轨的 init 段，对着这里的字节数看（11-14 一台 Tizen 5.5，Data size=695，
              * 视频条目里有 QuickTime 的 fiel、chrm） */
-            R(msg + (S.firstFrameMs ? "" : "（init 段：" + S.tracks.map(function (T) { return T.tr.kind + " " + (T.initLen || "没进") + (T.initLen ? " 字节" : ""); }).join("，") + "）"));
+            R(msg + (S.firstFrameMs ? "" : "（init 段：" + S.tracks.map(function (T) { return T.tr.kind + " " + (T.initLen || "没进") + (T.initLen ? " 字节" : ""); }).join("，") + "）") +
+              "，打开以来计时器两跳最长隔 " + (gap / 1000).toFixed(1) + "s，页面 " + visState());
             S.lanes.forEach(stopLane);
             S.tracks.forEach(function (T) { T.q.length = 0; });
+            /* 页面冻过之后出画面前的解码出错（2026-12-13）：12-10 一台 Tizen 10（SZ9D-29HS）「从头 → 0.1s」之后 9.5 分钟一行日志都没有，醒来就是
+             * code=4 PIPELINE_ERROR_INITIALIZATION_FAILED，被当成「电视解不了声音」不带声音再开（放出来的话这部片子以后一直没声音）；
+             * 五次里观众每次都几秒内带声音重放、放出来了。冻过（两跳隔了 FROZEN 以上）的不当成声音或画面的问题：cause "stale"，
+             * app.js 原样重开一次（再出错才走备选清晰度 / 不带声音那条路） */
+            if (e && (e.code === 3 || e.code === 4) && !S.firstFrameMs && gap > FROZEN) {
+                R("出画面之前解码出错，可这之前计时器 " + (gap / 1000).toFixed(1) + " 秒没跑（页面冻过）：当成解码管线放久了坏掉，不当成声音或画面的问题");
+                state("error", msg, false, "stale");
+                return;
+            }
             var tall = e && e.code === 3 && !S.firstFrameMs && !tallOk() ? tallVideo(S) : null;
             if (tall) {
                 R("高 " + tall.height + " 的 H.264（" + tall.codec + "），这台电视没放成过这么高的：当成解码器的限制，不当出事");
@@ -400,7 +456,7 @@ var Player = (function () {
                     sess.needStart = false;
                     if (sess.seekAt) { sess.seekAt.to = t0; }
                     sess.startTo = t0;
-                    if (sess.cleared) { video.currentTime = t0; }      // 旧缓冲还没清完的话，清完那一下会挪过去
+                    if (sess.cleared) { video.currentTime = t0; sess.moved = true; }      // 旧缓冲还没清完的话，清完那一下会挪过去
                 }
                 if (sess.alignV === undefined) { sess.alignV = (out.video[0].dts + (out.video[0].cto || 0)) / V.tr.timescale; }
                 Array.prototype.push.apply(V.pend, out.video);
@@ -428,7 +484,7 @@ var Player = (function () {
             R("音频比视频晚 " + Math.round((t - sess.startTo) * 1000) + "ms 开始，起点挪到 " + t.toFixed(3));
             sess.startTo = t;
             if (sess.seekAt) { sess.seekAt.to = t; }
-            if (sess.cleared) { video.currentTime = t; }       // 旧缓冲还没清完的话，清完那一下会挪过去
+            if (sess.cleared) { video.currentTime = t; sess.moved = true; }       // 旧缓冲还没清完的话，清完那一下会挪过去
         }
         /* 和 MP4 那条路一样：窗口里拆出多少就拼多少（每段最多 1 秒），不等凑满一秒 —— 等的话跳转后第一段要多下一秒的字节，
          * 桌面测试里跳转 1.4–2.0 秒 → 见 CLAUDE.md */
@@ -457,6 +513,7 @@ var Player = (function () {
                 while (S === sess && lane.gen === g && sess.moovDone &&
                        (frontier(lane) - playhead(sess) > AHEAD || lane.win.total > 32 * 1048576 ||
                         sess.tracks.reduce(function (n, T) { return n + T.qBytes; }, 0) > 96 * 1048576)) {
+                    sess.gatedAt = performance.now();        // 攒够了、这会儿不要（wantIdle 从这之后算）
                     await sleep(300);
                 }
             })();
@@ -472,11 +529,17 @@ var Player = (function () {
             if (lane.ac) { lane.ac.abort(); }
             var ac = lane.ac = new AbortController();
             (async function () {
-                var tries = 0, quickUsed = false;
+                var tries = 0, quickUsed = false, attempt = 0;
                 while (S === sess && lane.gen === g) {
-                    var st = sess.source.stream(offset, ac.signal, function () { return gate(sess, lane, g); });
+                    /* 这一次请求自己的 abort（2026-12-13）：读头的看门狗「踢一下」（lane.kick）只断这一次、从窗口末尾马上重新要，不算出错；
+                     * 停这一路（stopLane）照旧断掉 */
+                    var one = new AbortController(), kicked = false;
+                    var relay = function () { one.abort(); };
+                    ac.signal.addEventListener("abort", relay);
+                    lane.kick = function () { kicked = true; one.abort(); };
+                    var st = sess.source.stream(offset, one.signal, function () { return gate(sess, lane, g); });
                     /* 重试时从窗口末尾接着读，窗口里还没用掉的字节留着（对得上才留：起点按 512KB 对齐） */
-                    if ((!tries && !keep) || st.start !== lane.win.endOff) { lane.win.reset(st.start); }
+                    if ((!attempt++ && !keep) || st.start !== lane.win.endOff) { lane.win.reset(st.start); }
                     var t0 = performance.now(), first = true;
                     try {
                         for await (var c of st.iter) {
@@ -491,10 +554,12 @@ var Player = (function () {
                             lane.win.add(c);
                             if (onChunk() === false) { return; }
                         }
+                        if (kicked && S === sess && lane.gen === g) { offset = lane.win.endOff; continue; }     // 踢断的、数据源没抛错就结束了
                         if (S === sess && lane.gen === g && lane.onEnd) { lane.onEnd(); }
                         return;
                     } catch (e) {
                         if (ac.signal.aborted || S !== sess || lane.gen !== g) { return; }
+                        if (kicked) { offset = lane.win.endOff; continue; }          // 看门狗踢的：马上接着要，不等、不算出错
                         tries++;
                         /* 文件引用过期（FILE_REFERENCE_EXPIRED）、数据源已经拿到了新的（e.freshRef，tg.js）：马上接着取，不用等 2 秒
                          * —— 11 月的日志里差不多每次开播第一个请求都是它。连着两次都是它就照常等（新引用也不管用，别空转） */
@@ -503,7 +568,7 @@ var Player = (function () {
                         R("下载出错（" + lane.name + "，第 " + tries + " 次）" + errStr(e) + "，" + (quick ? "拿到了新的文件引用，马上" : Math.min(10, tries * 2) + " 秒后") + "从 " + mb(lane.win.endOff) + " 接着取");
                         offset = lane.win.endOff;
                         if (!quick) { await sleep(Math.min(10, tries * 2) * 1000); }
-                    }
+                    } finally { ac.signal.removeEventListener("abort", relay); }
                 }
             })();
         }
@@ -511,11 +576,17 @@ var Player = (function () {
         /* ---------- 找 moov ---------- */
 
         function findMoov(sess) {
-            var main = sess.lanes[0];
+            var main = sess.lanes[0], boxes = [], nBox = 0, head16 = "";
+            /* 一直读到文件尾都没有 moov 的（12-11 一台印度的 Tizen 8，gewgesy7：「0 MB、0:00」的一个视频）：顶层是哪些盒子、开头 16 字节，
+             * 记下来再说放不了（盒子类型和大小、魔数，不是内容） */
+            function noMoov(why) {
+                R(why + "：顶层盒子 " + boxes.join("，") + (nBox > boxes.length ? "，……共 " + nBox + " 个" : "") + "；文件 " + sess.source.size + " 字节" + (head16 ? "，开头 16 字节 " + head16 : ""));
+            }
             return new Promise(function (resolve, reject) {
                 var pos = 0;
                 function step() {
                     var win = main.win;
+                    if (!head16 && win.startOff === 0 && win.has(0, Math.min(16, sess.source.size))) { head16 = hexHead(win.read(0, Math.min(16, sess.source.size))); }
                     /* 开头是 EBML 魔数：MKV / WebM，交给 mkv.js（这一块已经在窗口里了，Mkv.readHead 先从这读） */
                     if (pos === 0 && win.has(0, 4) && typeof Mkv !== "undefined" && Mkv.sniff(win.read(0, 4))) {
                         main.onChunk = function () { return false; };
@@ -527,6 +598,7 @@ var Player = (function () {
                         var hb = win.read(pos, Math.min(16, win.endOff - pos));
                         var h = Mp4.scanTop(hb, pos)[0] || null;
                         if (!h) { return true; }
+                        if (++nBox <= 8) { boxes.push(String(h.type).replace(/[^\x20-\x7e]/g, "?") + " " + (h.size === Infinity ? "到文件尾" : h.size) + "@" + pos); }
                         if (h.type === "moov") {
                             if (!win.has(pos, h.size)) { return true; }
                             var atHead = !sess.sawMdat;
@@ -536,9 +608,11 @@ var Player = (function () {
                             return atHead;
                         }
                         if (h.type === "mdat" || h.size === Infinity) {
-                            if (h.size === Infinity) { reject(new Error(tx("mdat 一直到文件尾，没有 moov"))); return false; }
+                            if (h.size === Infinity) { noMoov("mdat 一直到文件尾，没有 moov"); reject(new Error(tx("mdat 一直到文件尾，没有 moov"))); return false; }
                             sess.sawMdat = true;
                             pos = h.start + h.size;
+                            /* mdat 后面就是文件尾：以前照样「跳到文件尾去读」，一个字节也等不来，一直转圈（12-13 桌面用没有 moov 的测试片发现） */
+                            if (pos >= sess.source.size) { noMoov("读到文件尾也没找到 moov"); reject(new Error(tx("读到文件尾也没找到 moov"))); return false; }
                             R("moov 不在开头，跳到 " + mb(pos) + " 去读");
                             startStream(main, pos, step);
                             return false;
@@ -561,7 +635,7 @@ var Player = (function () {
                             return false;
                         }
                         pos = h.start + h.size;
-                        if (pos >= sess.source.size) { reject(new Error(tx("读到文件尾也没找到 moov"))); return false; }
+                        if (pos >= sess.source.size) { noMoov("读到文件尾也没找到 moov"); reject(new Error(tx("读到文件尾也没找到 moov"))); return false; }
                     }
                 }
                 main.onChunk = step;
@@ -574,8 +648,37 @@ var Player = (function () {
             return function (off, len) {
                 var w = sess.lanes[0].win, n = Math.max(0, Math.min(len, sess.source.size - off));
                 if (w.has(off, n)) { return Promise.resolve(w.read(off, n)); }
-                return readRange(sess.source, off, len);
+                return headRead(sess, off, len);
             };
+        }
+        /* 头到手之前的单独读取（MKV / TS / 分段 MP4 的头、整份读进来的小分段 MP4）：字节算进会话，看门狗踢得动、放弃时停得下 */
+        function headRead(sess, off, len) {
+            var ctl = { kick: null, dead: false, onBytes: function (k) {
+                sess.bytes += k;
+                sess.lastByteAt = performance.now();
+                if (sess.zeroN) { R("字节又来了：连着 " + sess.zeroN + " 次重开没字节，最后一步是" + (sess.lastStep || "重开") + "，之后 " + Math.round(performance.now() - sess.reopenAt) + "ms"); sess.zeroN = 0; }
+            } };
+            sess.heads.push(ctl);
+            var done = function () { var i = sess.heads.indexOf(ctl); if (i >= 0) { sess.heads.splice(i, 1); } };
+            return readRange(sess.source, off, len, ctl).then(function (b) { done(); return b; }, function (e) { done(); throw e; });
+        }
+        function kickHead(sess, dead) {
+            sess.lanes.forEach(function (l) { if (l.kick) { l.kick(); } });
+            sess.heads.slice().forEach(function (c) { if (dead) { c.dead = true; } if (c.kick) { c.kick(); } });
+        }
+        /* 读头的看门狗（2026-12-13）：moov / MKV 头到手之前没有任何卡住检测 —— 出画面前的看门狗（watchFirstFrame）要头到手才开始，
+         * 读头的请求又没有超时：12-11 tdrnrsw9「moov 不在开头，跳到 50.6MB 去读」之后 39 秒没下文、argqyhkx「跳到 452.5MB」101 秒没下文
+         * （观众自己换片 / 重开），转圈下面却一直写着「正在重试」。现在 20 秒一个字节都没来，走和播放中一样的阶梯（stalled：重开 → 重新取
+         * 这条消息 → 重建连接 / 重新加载 → 再重开 → 放弃），「重开」= 踢断这次请求、从拿到的地方接着要 */
+        function watchHead(sess) {
+            var tick = setInterval(function () {
+                if (S !== sess || sess.dead || sess.moovDone) { clearInterval(tick); return; }
+                var now = performance.now();
+                clockTick(sess, now);
+                if (now - sess.lastByteAt > 20000 && now - (sess.reopenAt || sess.t0) > 20000) {
+                    if (!stalled(sess, 0, "读文件头 20 秒一个字节都没来", function () { kickHead(sess); })) { clearInterval(tick); kickHead(sess, true); }
+                }
+            }, 250);
         }
 
         /* ---------- 打开 ---------- */
@@ -585,9 +688,10 @@ var Player = (function () {
             api.close();
             var sess = S = {
                 source: source, opts: opts, lanes: [newLane("主", [])], repos: 0, tracks: [], bytes: 0, t0: performance.now(),
-                ms: new MediaSource(), lastByteAt: performance.now(), duration: 0
+                ms: new MediaSource(), lastByteAt: performance.now(), duration: 0, heads: [], tickAt: performance.now(), maxGap: 0, winGap: 0
             };
             state("loading");
+            watchHead(sess);
             return new Promise(function (resolve, reject) {
                 sess.ms.addEventListener("sourceopen", function () {
                     /* 缓存里有这部片的 moov（opts.moov = {start, bytes}）/ MKV 的头（{mkv}）就不用再下 —— 长片的 moov 有好几 MB，
@@ -623,7 +727,7 @@ var Player = (function () {
                                 /* 分段 MP4（moov 里有 mvex，样本在后面一个个 moof 里）：64 MB 以内整份读进来、从 moof 拼出样本表，之后和普通 MP4
                                  * 一样放（拼段、跳转都不用分，跳得准）。11-12 一台孟加拉的 Tizen 9 上一段 4 MB 的 */
                                 stopLane(sess.lanes[0]);
-                                var tf = performance.now(), whole = await readRange(source, 0, source.size);
+                                var tf = performance.now(), whole = await headRead(sess, 0, source.size);
                                 if (S !== sess) { return; }
                                 sess.source = memSource(whole);
                                 R("分段 MP4：整份 " + mb(whole.length) + " " + Math.round(performance.now() - tf) + "ms 读进来，从 moof 拼样本表");
@@ -643,6 +747,7 @@ var Player = (function () {
                         watchFirstFrame(sess, resolve, reject);
                     }).catch(function (e) {
                         if (S !== sess) { return; }
+                        if (sess.dead) { reject(e); return; }        // 读头的看门狗已经放弃、说过了
                         R("打不开：" + errStr(e) + (e && e.known ? "（电视或格式的限制，不当出事）" : ""));
                         state("error", errStr(e), !!(e && e.known), e && e.cause);
                         reject(e);
@@ -775,11 +880,14 @@ var Player = (function () {
             var to = exact > t ? exact : t;
             var left = sess.tracks.length, g = ++sess.repos;
             sess.cleared = false;
+            /* moved：播放头已经挪到这次的起点上了。旧缓冲清完之前 currentTime 还在原处 —— 卡住重开时关键帧就在播放头前 0.1–4 秒，
+             * 监视第一跳就把旧播放头当成「出画面」（12-11 jmjhmbj2「重开 出画面 50ms」紧跟着「一个字节都没来」，2026-12-13） */
+            sess.moved = false;
             sess.startTo = t >= 0 ? to : undefined;
             var removed = function () {
                 if (--left > 0 || S !== sess || sess.repos !== g) { return; }
                 sess.cleared = true;
-                if (sess.startTo !== undefined) { video.currentTime = Math.max(0, sess.startTo); }
+                if (sess.startTo !== undefined) { video.currentTime = Math.max(0, sess.startTo); sess.moved = true; }
             };
             sess.tracks.forEach(function (T) {
                 T.q = T.q.filter(function (op) { return op.init; });      // 还没进去的 init 段留着
@@ -912,13 +1020,15 @@ var Player = (function () {
             sess.dcNoted = true;
             sess.source.dcs().then(function (d) { R("这部片子" + d); }, function (e) { R("问不到文件在哪个 DC：" + errStr(e)); });
         }
-        function stalled(sess, t, why) {
+        /* restart：重开这一步怎么做（读头的看门狗给：踢断请求接着要）；不给就从 t 之前的关键帧重开 */
+        function stalled(sess, t, why, restart) {
             var now = performance.now();
             sess.zeroN = sess.reopenAt && sess.lastByteAt <= sess.reopenAt ? (sess.zeroN || 0) + 1 : 0;
             noteDc(sess);
             if (sess.zeroN >= 4) {
-                var secs = Math.round((now - sess.lastByteAt) / 1000);
-                R(why + "：连着 " + sess.zeroN + " 次重开一个字节都没来（最后一个字节 " + secs + " 秒前，最后一步是" + (sess.lastStep || "重开") + "），不再试了");
+                /* 给观众的秒数从「要了还没来」算（攒够了没在要的那段不算）；日志里两个都写 */
+                var secs = Math.round(wantIdle(sess, now) / 1000), last = Math.round((now - sess.lastByteAt) / 1000);
+                R(why + "：连着 " + sess.zeroN + " 次重开一个字节都没来（要了 " + secs + " 秒没来，最后一个字节 " + last + " 秒前，最后一步是" + (sess.lastStep || "重开") + "）" + scene(sess) + "，不再试了");
                 sess.dead = true;
                 sess.lanes.forEach(stopLane);
                 state("error", tx("下载停了：{0} 秒一个字节都没收到，重连过也一样。检查一下网络，退出来再放一次", secs));
@@ -926,10 +1036,11 @@ var Player = (function () {
             }
             var step = sess.zeroN === 1 || sess.zeroN === 2 ? sess.zeroN : 0;
             if (step && !sess.source.recover) { step = 0; }
-            R(why + "，从 " + t.toFixed(1) + "s 重开" + (sess.zeroN ? "（上次重开之后一个字节都没来，连着第 " + sess.zeroN + " 次" + (step ? "；先" + STEP[step] : "") + "）" : ""));
+            var again = function () { if (restart) { restart(); } else { restartAt(sess, t, "重开"); } };
+            R(why + (restart ? "，重开读取" : "，从 " + t.toFixed(1) + "s 重开") + (sess.zeroN ? "（上次重开之后一个字节都没来，连着第 " + sess.zeroN + " 次" + (step ? "；先" + STEP[step] : "") + "）" : "") + scene(sess));
             sess.reopenAt = now;
             sess.lastStep = STEP[step];
-            if (!step) { restartAt(sess, t, "重开"); return true; }
+            if (!step) { again(); return true; }
             var t0 = now;
             new Promise(function (ok, no) {
                 setTimeout(function () { no(new Error("15 秒没回")); }, 15000);
@@ -941,7 +1052,7 @@ var Player = (function () {
             }).then(function () {
                 if (S !== sess || sess.dead) { return; }       // 等的时候观众走了、或者 90 秒到了已经放弃
                 sess.reopenAt = performance.now();
-                restartAt(sess, t, "重开");
+                again();
             });
             return true;
         }
@@ -954,6 +1065,8 @@ var Player = (function () {
                 /* 停下了的这部（fatal：播放器出错、已经说清楚了）：不再数 90 秒。以前只看 S !== sess，出错之后观众没离开，90 秒到了照样
                  * 去读已经摘掉的 SourceBuffer，抛一个 js 错误，把一次说清楚了的失败变成出事上传（11-15 一台 Tizen 9，High 10 的 H.264） */
                 if (S !== sess || sess.dead) { clearInterval(tick); return; }
+                var frozen = clockTick(sess, performance.now());
+                if (frozen) { since = Math.min(performance.now(), since + frozen); }
                 if (!started && video.readyState >= 2) {
                     started = true;
                     video.play().catch(function (e) { R("play() " + errStr(e)); });
@@ -1007,7 +1120,7 @@ var Player = (function () {
                     /* 放弃时把现场都写下来：电视上没有调试器，下一次只能靠这一行（2026-10-26 印度那台的日志里只有一句「放弃」） */
                     R("90 秒没出画面，放弃：readyState " + video.readyState + "，" + (video.paused ? "暂停" : "在放") + "，t=" + video.currentTime.toFixed(3) +
                       "，各轨 " + api.debug() + "，收了 " + mb(sess.bytes) + "，最后一个字节 " + Math.round((performance.now() - (sess.lastByteAt || sess.t0)) / 1000) + " 秒前，" +
-                      "队列 " + sess.tracks.map(function (T) { return T.tr.kind + " " + T.q.length + " 段"; }).join(" / ") + (sess.fmt === "mkv" ? "，起点 " + sess.startTo : ""));
+                      "队列 " + sess.tracks.map(function (T) { return T.tr.kind + " " + T.q.length + " 段"; }).join(" / ") + (sess.fmt === "mkv" ? "，起点 " + sess.startTo : "") + scene(sess));
                     noteDc(sess);
                     state("error", tx("90 秒没出画面"));
                     reject(new Error("timeout"));
@@ -1030,6 +1143,7 @@ var Player = (function () {
                     if (b.start(i) <= c.t + 0.05 && b.end(i) > c.t + 0.5 && b.end(i) >= fr - 2) {
                         sess.seekAt = { t: performance.now(), to: c.t, why: "缓冲内跳转" };
                         video.currentTime = Math.max(c.t, b.start(i));
+                        sess.moved = true;
                         R("缓冲内跳转 → " + c.t.toFixed(1) + "s");
                         return;
                     }
@@ -1046,6 +1160,7 @@ var Player = (function () {
                 if (b.start(i) <= t + 0.05 && b.end(i) > t + 0.5 && b.end(i) >= fr - 2) {
                     sess.seekAt = { t: performance.now(), to: t, why: "缓冲内跳转" };
                     video.currentTime = Math.max(t, b.start(i));
+                    sess.moved = true;
                     R("缓冲内跳转 → " + t.toFixed(1) + "s");
                     return;
                 }
@@ -1074,8 +1189,12 @@ var Player = (function () {
             sess.mon = setInterval(function () {
                 if (S !== sess || sess.dead) { clearInterval(sess.mon); return; }
                 var t = video.currentTime, now = performance.now();
-                /* 播放头要落在目标之后 5 秒内才算：清旧缓冲那几十毫秒里 currentTime 还停在原处（往回跳时它比目标大） */
-                if (sess.seekAt && !video.paused && t > sess.seekAt.to + 0.04 && t < sess.seekAt.to + 5) {
+                var frozen = clockTick(sess, now);
+                if (frozen && stuckAt) { stuckAt = Math.min(now, stuckAt + frozen); }
+                /* 播放头要落在目标之后 5 秒内才算：清旧缓冲那几十毫秒里 currentTime 还停在原处（往回跳时它比目标大）。
+                 * 还要等播放头真的挪到起点上了（moved）、手上有当前帧：不然旧播放头恰好在关键帧后面几秒，第一跳就算（假的「出画面」） */
+                if (sess.seekAt && sess.moved !== false && !sess.needStart && video.readyState >= 2 && !video.paused && t > sess.seekAt.to + 0.04 &&
+                    (sess.moved === true || t < sess.seekAt.to + 5)) {          // 知道播放头挪到过起点上的，走远了也算（计时器晚跑了几秒）
                     R(sess.seekAt.why + " 出画面 " + Math.round(now - sess.seekAt.t) + "ms" + (sess.leadSkipped ? "（丢了 " + sess.leadSkipped + " 个前导帧）" : ""));
                     sess.seekAt = null;
                     sess.leadSkipped = 0;
@@ -1092,6 +1211,10 @@ var Player = (function () {
                         }
                     }
                 }
+                /* 暂停着：卡住的起点清掉（2026-12-13）。以前暂停期间整段跳过、stuckAt 原样留着：暂停前那一跳正好「没走」的话，暂停几分钟
+                 * 再按接着放，第一跳就同时满足「卡了 20 秒」和「20 秒没字节」（攒够了不下），当场重开、扔掉六七十秒的缓冲 ——
+                 * 12-10 7hxy3b23 三次（暂停 150–612 秒）都是「0 秒前按的接着放」，2 秒后那行「（没走）」就是这次重开造成的 */
+                if (video.paused) { stuckAt = 0; longSent = false; }
                 if (!video.paused && !video.ended) {
                     if (t === lastT) {
                         if (!stuckAt) { stuckAt = now; }
@@ -1113,7 +1236,7 @@ var Player = (function () {
                             var ahead = frontier() - t;
                             if (ahead > 30) {
                                 R("卡了 20 秒，前方还有 " + ahead.toFixed(0) + " 秒拼好了的（字节停着是因为够了），从 " + t.toFixed(1) + "s 重开：readyState " + video.readyState +
-                                  "，各轨 " + api.debug() + (sess.resumedAt ? "，" + Math.round((now - sess.resumedAt) / 1000) + " 秒前按的接着放" : ""));
+                                  "，各轨 " + api.debug() + (sess.resumedAt ? "，" + Math.round((now - sess.resumedAt) / 1000) + " 秒前按的接着放" : "") + scene(sess));
                                 sess.zeroN = 0;
                                 sess.reopenAt = now;
                                 restartAt(sess, t, "重开");
@@ -1123,7 +1246,9 @@ var Player = (function () {
                         var d = now - stuckAt;
                         if (d > 1000 && !sess.seekAt) { stalls++; R("卡了 " + (d / 1000).toFixed(1) + "s @" + t.toFixed(1) + "（第 " + stalls + " 次）"); state("stall", String(stalls)); }
                         stuckAt = 0; longSent = false;
-                        state("playing");
+                        /* 跳转 / 重开当中播放头变了，多半是清完旧缓冲挪到起点上那一下，不是走起来了：「在放」等上面出画面那一行报
+                         * （以前这里也报，卡住重开时转圈被收掉、一秒后又出来，2026-12-13 桌面断流测出来的） */
+                        if (!sess.seekAt) { state("playing"); }
                     }
                 }
                 lastT = t;
@@ -1131,7 +1256,9 @@ var Player = (function () {
                 if (now - lastLine > 30000) {
                     var dt = (now - lastLine) / 1000;
                     R("状态 t=" + t.toFixed(0) + "/" + sess.duration.toFixed(0) + " 前方 " + (frontier() - t).toFixed(0) + "s 下载 " +
-                      ((sess.bytes - lastBytes) / 1048576 / dt).toFixed(2) + "MB/s 窗口 " + mb(sess.lanes.reduce(function (n, l) { return n + l.win.total; }, 0)) + "（" + sess.lanes.length + " 路）卡顿 " + stalls);
+                      ((sess.bytes - lastBytes) / 1048576 / dt).toFixed(2) + "MB/s 窗口 " + mb(sess.lanes.reduce(function (n, l) { return n + l.win.total; }, 0)) + "（" + sess.lanes.length + " 路）卡顿 " + stalls +
+                      (video.paused ? " 暂停着" : "") + scene(sess, true));
+                    sess.winGap = 0;
                     lastLine = now;
                     lastBytes = sess.bytes;
                 }
@@ -1175,7 +1302,17 @@ var Player = (function () {
             }
             return !video.paused;
         };
-        video.addEventListener("pause", function () { if (S) { S.pausedAt = performance.now(); } });
+        /* 暂停也记一行（2026-12-13）：手动上传的日志里分不出最后是暂停着还是卡住了（12-12 tdrnrsw9）。观众按的、切到后台时 app.js 停的都算；
+         * 放完了的（ended）、关掉这部的（close 先把 S 清了）不记 */
+        video.addEventListener("pause", function () {
+            if (!S) { return; }
+            S.pausedAt = performance.now();
+            if (S.ready && !S.dead && !video.ended) {
+                var ah = 0;
+                try { ah = frontier() - video.currentTime; } catch (e) {}
+                R("暂停 t=" + video.currentTime.toFixed(2) + "，readyState " + video.readyState + "，前方 " + ah.toFixed(0) + "s" + (visState() !== "visible" ? "（页面 " + visState() + "）" : ""));
+            }
+        });
         api.paused = function () { return video.paused; };
         api.time = function () { return video.currentTime; };
         api.duration = function () { return S && S.ready ? S.duration : 0; };
@@ -1200,12 +1337,24 @@ var Player = (function () {
         /* 打开、缓冲时 app.js 写在转圈下面的：下了多少、最后一个字节多久前、播放头前面拼好了几秒（攒够了的不是网络的事） */
         api.progress = function () {
             if (!S || S.dead) { return null; }
-            var ahead = 0;
+            var ahead = 0, now = performance.now();
             try { ahead = frontier() - refTime(); } catch (e) {}
-            return { bytes: S.bytes, idle: performance.now() - (S.lastByteAt || S.t0), ahead: ahead };
+            /* retrying：上次重开 / 升级在 25 秒以内（转圈下面才写「正在重试」—— 以前头到手之前一个字节不来也这么写，其实谁都没在试） */
+            return { bytes: S.bytes, idle: wantIdle(S, now), ahead: ahead, retrying: !!S.reopenAt && now - S.reopenAt < 25000 };
         };
         /* 这台电视放成过高过 1088 的 H.264（app.js 挑备选清晰度时用：没放成过的只挑不高过 1088 的） */
         api.tallOk = tallOk;
+        /* 带声音、不带声音都在出画面前解码出错之后（app.js 的 tryMute）问一下：这条视频轨按编码问电视说认、带上宽高再问说不认 ——
+         * 12-11 一台印度的 Tizen 5.5（J5KJ-KFPM）两部 3840x1608 的 HEVC Main10（hvc1.2.4）都是这样，当出事传了两份。是的话回
+         * {what, sized}，屏幕上说清楚是画面超出了这台电视、不当出事；不是（或者问不出来）回 null，照常报错。只用来解释已经发生的失败，
+         * 不拿它挡在播放前面：Tizen 9 上带宽高问竖屏 1080x1920 的 H.264 也说不认，其实放得了（bilibili 那边量过） */
+        api.beyondTv = function () {
+            var v = S && S.tracks[0] && S.tracks[0].tr;
+            if (!v || !v.mime || !v.width || !v.height) { return null; }
+            var sized = v.mime + "; width=" + v.width + "; height=" + v.height;
+            try { if (!MediaSource.isTypeSupported(v.mime) || MediaSource.isTypeSupported(sized)) { return null; } } catch (e) { return null; }
+            return { what: (v.codec || "?") + " " + v.width + "x" + v.height, sized: sized };
+        };
         api.debug = function () {
             return S ? S.tracks.map(function (T) {
                 var b = sbBuffered(T), s = [];

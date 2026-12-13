@@ -49,6 +49,9 @@ addExtra('ui/mp4v.mp4', { title: '备选清晰度 大的分段', fileName: 'mp4v
  * AAC 24000Hz 的 MP4 是这样）；对照那部改坏的是视频那一路 */
 addExtra('ui/ep2.mp4', { title: '声音解不了 测试', fileName: 'mute.mp4', duration: 12, width: 640, height: 360 });
 addExtra('ui/ep1.mp4', { title: '画面解不了 测试', fileName: 'badvideo.mp4', duration: 12, width: 640, height: 360 });
+/* 12-13：页面冻过之后出画面前解码出错（先原样重开，不当成声音的问题）；画面超出电视按尺寸问的能力（说清楚、不当出事） */
+addExtra('ui/ep2.mp4', { title: '冻过之后 测试', fileName: 'frozen.mp4', duration: 12, width: 640, height: 360 });
+addExtra('ui/ep1.mp4', { title: '画面太大 测试', fileName: 'toobig.mp4', duration: 12, width: 640, height: 360 });
 /* 96 kHz 的 AAC（12-08 以色列一台 Tizen 9 每部都解不了；j_aac96k.mp4 的条目里采样率照那台收到的片子写成 30464，test/gen-extras.mjs 造）：
  * 第一部声音那一路改坏 → 不带声音放出来、按电视记下、不传；第二部没改坏也直接不带声音放 */
 addExtra('j_aac96k.mp4', { title: '九十六千赫 一', fileName: 'aac96a.mp4', duration: 24, width: 640, height: 360 });
@@ -800,7 +803,11 @@ if (process.env.ONLY === 'mute') {
     const add = MediaSource.prototype.addSourceBuffer, app = SourceBuffer.prototype.appendBuffer;
     MediaSource.prototype.addSourceBuffer = function (mime) { const sb = add.call(this, mime); sb.__kind = /^audio/.test(mime) ? 'audio' : 'video'; sb.__n = 0; return sb; };
     SourceBuffer.prototype.appendBuffer = function (buf) {
-      if (window.__corrupt && this.__kind === window.__corrupt && ++this.__n > 1) { const junk = new Uint8Array(Math.max(64, buf.byteLength || 0)); for (let i = 3; i < junk.length; i += 4) junk[i] = 4; return app.call(this, junk); }
+      if (window.__corrupt && this.__kind === window.__corrupt && ++this.__n > 1) {
+        /* __freeze：第一段坏数据进去之前把主线程堵这么久（冒充页面冻住，12-10 SZ9D-29HS），只一次 */
+        if (window.__freeze) { const until = performance.now() + window.__freeze; window.__freeze = 0; while (performance.now() < until) {} }
+        const junk = new Uint8Array(Math.max(64, buf.byteLength || 0)); for (let i = 3; i < junk.length; i += 4) junk[i] = 4; return app.call(this, junk);
+      }
       return app.call(this, buf);
     };
   });
@@ -849,6 +856,34 @@ if (process.env.ONLY === 'mute') {
   const r5 = await page.evaluate((n) => Diag._test.ring().slice(n).join('\n'), n5), inc5 = await page.evaluate(() => window.__inc.slice());
   ok((await vt()) > 0.5 && !/不带声音再开一次/.test(r5) && /96 kHz 的 AAC 这台电视解不了|96 kHz AAC/.test(r5 + toast5) && !inc5.length,
      '第二部 96 kHz 的直接不带声音放，不先失败一次（提示「' + toast5 + '」）');
+  await key(10009); await sleep(800);
+  /* 冻过之后（12-13）：声音那一路坏了、坏数据进去之前主线程堵 7 秒 → 第一次出错当成冻坏的，原样（带声音）重开一次；重开之后还是坏的，
+   * 才走「不带声音再开」那条路 */
+  const n6 = await page.evaluate(() => Diag._test.ring().length);
+  await page.evaluate(() => { window.__inc = []; window.__corrupt = 'audio'; window.__freeze = 7000; const t = document.getElementById('toast'); if (t) { t.textContent = ''; } });
+  await search('冻过之后'); await key(13);
+  let toast6 = '';
+  for (let i = 0; i < 60 && !/声音|sound/.test(toast6); i++) { await sleep(300); toast6 = (await txt('#toast')) || ''; }
+  await sleep(2000);
+  const r6 = await page.evaluate((n) => Diag._test.ring().slice(n).join('\n'), n6);
+  ok(/这之前页面冻过/.test(r6) && (r6.match(/原样重开「/g) || []).length === 1 && r6.indexOf('原样重开「') >= 0 && r6.indexOf('原样重开「') < r6.indexOf('不带声音重开「'),
+     '冻过之后的解码出错：先原样重开一次（不当成声音的问题），还是坏的才不带声音（原样重开 ' + (r6.match(/原样重开「/g) || []).length + ' 次）');
+  ok((await vt()) > 0.5, '最后不带声音放起来了（t=' + (await vt()).toFixed(1) + '，提示「' + toast6 + '」）');
+  await page.evaluate(() => { window.__corrupt = ''; window.__freeze = 0; });
+  await key(10009); await sleep(800);
+  /* 画面超出这台电视（12-13）：画面那一路坏了，按编码问照实说、带宽高再问说不认 → 带声音、不带声音都出错之后说清楚、不放留 issue 的码、不当出事 */
+  await page.evaluate(() => {
+    window.__inc = []; window.__corrupt = 'video';
+    const its = MediaSource.isTypeSupported; window.__its = its;
+    MediaSource.isTypeSupported = function (m) { return /;\s*width=/.test(m) ? false : its.call(MediaSource, m); };
+  });
+  await search('画面太大'); await key(13);
+  for (let i = 0; i < 40 && !(await errShown()); i++) { await sleep(300); }
+  await sleep(500);
+  const perr7 = (await txt('#perr')) || '', inc7 = await page.evaluate(() => window.__inc.slice()), rep7 = await page.evaluate(() => !!document.querySelector('#perr .report'));
+  ok(await errShown() && /画面|picture/.test(perr7) && !rep7 && !inc7.length, '画面超出这台电视 → 说清楚、不放留 issue 的码、不当出事：「' + perr7.slice(0, 80) + '」' + (inc7.length ? '，出事：' + inc7.join(' / ') : ''));
+  await shot('71-mute-toobig');
+  await page.evaluate(() => { window.__corrupt = ''; MediaSource.isTypeSupported = window.__its; });
   await key(10009); await sleep(800);
 }
 /* ---------- archive.org 合集当来源（ONLY=ia 才跑，连真的 archive.org）：群里的合集链接问过认成列表 → 来源栏最上面的网页列表
@@ -951,5 +986,22 @@ if (process.env.ONLY === 'broken') {
   const ringNow = await page.evaluate(() => Diag._test.ring().join('\n'));
   ok(/和 Telegram 的连接坏了，重新连不上（测试/.test(ringNow) && /重新加载后接着放/.test(ringNow), '重新加载之前那几行留在诊断日志里（重新加载之后当出事传的就是这一圈）');
   await shot('broken-reopened');
+  /* 主 DC 的下载卡死（soft，12-13）：接、说「下载卡住了」、重新加载、接着放，回来不当出事；十分钟里同一部再来一次就不接（回 false，不重新加载） */
+  const t3 = await vt();
+  const nav2 = page.waitForNavigation({ timeout: 15000 });
+  const took = await page.evaluate(() => window.__broken('测试：主 DC 下载卡死', true));
+  await sleep(500);
+  const toast3 = await txt('#toast');
+  const soft = await page.evaluate(() => { const k = Object.keys(localStorage).filter((x) => /tg\.reopen/.test(x))[0]; return k ? JSON.parse(localStorage.getItem(k)).soft : null; });
+  ok(took === true && /下载卡住|download got stuck/i.test(toast3 || '') && soft === true, '下载卡住（soft）：接了、说了一声「' + toast3 + '」、记号标着 soft');
+  await nav2;
+  let t4 = 0, scr4 = '';
+  for (let i = 0; i < 30 && t4 < 1; i++) { await sleep(500); scr4 = await page.evaluate(() => window.__app && window.__app.screen()); t4 = scr4 === 'player' ? await vt() : 0; }
+  const ring4 = await page.evaluate(() => Diag._test.ring().join('\n'));
+  ok(scr4 === 'player' && t4 > 15 && /上次是主 DC 的下载卡住了才重新加载的/.test(ring4), '重新加载之后接着放（t=' + t4.toFixed(1) + '，之前 ' + t3.toFixed(1) + '），这次是 soft 的：不当出事');
+  const again = await page.evaluate(() => window.__broken('测试：主 DC 下载又卡死', true));
+  await sleep(2500);
+  const ring5 = await page.evaluate(() => Diag._test.ring().join('\n'));
+  ok(again === false && /已经为它重新加载过一次：这次不重新加载/.test(ring5) && await page.evaluate(() => window.__app.screen()) === 'player', '十分钟里同一部又卡：不接（回 false），不重新加载、还在放');
 }
 await browser.close();

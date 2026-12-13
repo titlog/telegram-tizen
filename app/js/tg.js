@@ -75,14 +75,17 @@ var TG = (function () {
      * (reading 'sent')」（@fuman/utils 的 Deque 坏了，见 build/fix-deps.mjs），recreateDc 在 existing.destroy() 那一步就出去了、
      * 没从表里删掉；之后每个下载都是它，半小时里两次，观众重开应用才好。现在两种情况叫 app.js 挂上的 onBroken（重新加载）：
      *   重建 DC 没成（recover）；「Connection destroyed」连着来、隔了 15 秒以上、中间一次成功都没有（重建 DC 成功的那一下，在途的请求也会
-     *   被拒一两次，那是正常的）。页面正在卸载（leaving）的不算 */
+     *   被拒一两次，那是正常的）。页面正在卸载（leaving）的不算。
+     * soft（2026-12-13）：客户端没坏，只是主 DC 上的文件下载卡死了（见 source 的 recover）。app.js 可以不接（回 false：刚为同一部
+     * 重新加载过、或者不在放片子），不接就把 onBroken 留着。回 true = app.js 接了、要重新加载 */
     var onBroken = null, destroyedSince = 0, destroyedN = 0;
     function destroyed(e) { return /Connection destroyed/.test(String(e && e.message)); }
-    function broke(why) {
-        if (leaving || !onBroken) { return; }
+    function broke(why, soft) {
+        if (leaving || !onBroken) { return false; }
         var f = onBroken;
         onBroken = null;
-        f(why);
+        if (f(why, !!soft) === false) { onBroken = f; return false; }
+        return true;
     }
     function fine() { destroyedN = 0; destroyedSince = 0; }
     function noteErr(e) {
@@ -638,12 +641,14 @@ var TG = (function () {
                 throw e;
             }
         }
-        /* 重新取这条消息：新的文件引用（和文件在哪个 DC）。消息没了返回 false */
+        /* 重新取这条消息：新的文件引用（和文件在哪个 DC）。消息没了返回 false。取到了记下时间：主连接这会儿是通的（recover 第 2 步看它） */
+        var refetchOkAt = 0;
         async function refetch() {
             var ms = await again(function () { return client.getMessages(item.msg.chat.id, [item.msg.id]); });
             if (!ms || !ms[0] || !ms[0].media) { return false; }
             item.msg = ms[0];
             item.doc = ms[0].media;
+            refetchOkAt = Date.now();
             return true;
         }
         return {
@@ -661,12 +666,22 @@ var TG = (function () {
              * 中间哪一步失败了就把**拆掉的那个**放回去当主连接 —— 之后每个请求当场「Connection destroyed」，再重建一次是
              * 「Cannot read properties of undefined (reading 'sent')」，整个应用瘫到重开为止。11-28 一台 Tizen 10（1.2.11）：
              * Telegram 那会儿整个不答话（重新取消息 15 秒没回），重建 DC2（就是主 DC）15 秒没回，之后下载、取消息、来源列表全是这句；
-             * 重开应用 634ms 就连上了。这是第 2 步第一次在电视上跑，一次没帮上 */
+             * 重开应用 634ms 就连上了。这是第 2 步第一次在电视上跑，一次没帮上。
+             * 主 DC 上的文件，这一步以前什么都不做（只重开）：12-10…13 三台 1.2.20 上（SZ9D-29HS、6zk2zehy、7hxy3b23）第 1 步重新取消息
+             * 1–7 秒就回来了（主连接通着），下载那组连接还是一个字节都不给，最后「90 秒没出画面」/「下载停了」；SZ9D 那台重开应用之后
+             * 6 秒就出画面、1.97MB/s。现在：第 1 步刚成功过（90 秒内，主连接确实通）就请 app.js 重新加载、回来接着放（onBroken 的 soft）——
+             * 只拆下载那组连接要改后台线程（build/src/worker.js，换壳），老安装包用不上。第 1 步没成（多半是断网）、app.js 不接的照旧只重开 */
             recover: async function (level) {
                 if (level === 1) { return (await refetch()) ? "取到了，文件在 DC" + (fileDc() || "?") : "没取到（消息删了？）"; }
                 var dc = fileDc();
                 if (!dc) { return "不知道文件在哪个 DC，没动"; }
-                if (dc === await client.getPrimaryDcId()) { return "文件在主 DC" + dc + "，不拆主连接（拆了重建不成整个客户端就坏了），只重开"; }
+                if (dc === await client.getPrimaryDcId()) {
+                    var fresh = refetchOkAt && Date.now() - refetchOkAt < 90000;
+                    if (fresh && broke("文件在主 DC" + dc + "，下载连着重开都没字节，重新取消息是通的（" + Math.round((Date.now() - refetchOkAt) / 1000) + " 秒前）", true)) {
+                        return "文件在主 DC" + dc + "，主连接通、下载那组不给字节：重新加载、回来接着放";
+                    }
+                    return "文件在主 DC" + dc + "，不拆主连接（拆了重建不成整个客户端就坏了），只重开" + (fresh ? "（这次不重新加载）" : "（重新取消息没成过，像是断网，不重新加载）");
+                }
                 /* 没成：多半是拆旧连接那一步抛了，拆了一半的那组还在表里（见 onBroken）—— 只能整个重来 */
                 try { await again(function () { return client.recreateDc(dc); }); }
                 catch (e) { broke("重建到 DC" + dc + " 的连接没成：" + (e && e.message)); throw e; }
