@@ -1619,7 +1619,8 @@
         var b = video.buffered, end = 0;
         for (var i = 0; i < b.length; i++) { if (b.start(i) <= video.currentTime + 0.5 && b.end(i) > video.currentTime) { end = b.end(i); } }
         $("ov-buf").style.width = Math.min(100, end / d * 100) + "%";
-        $("ov-time").textContent = fmtTime(t) + " / " + fmtTime(d) + (video.paused && S.pending === null ? "　" + T("已暂停") : "");
+        $("ov-time").textContent = fmtTime(t) + " / " + fmtTime(d) + (S.rate !== 1 ? "　" + rateText(S.rate) : "") +
+            (video.paused && S.pending === null ? "　" + T("已暂停") : "");
     }
 
     /* ---------- 音轨、字幕 ---------- */
@@ -1977,11 +1978,46 @@
         else if (k === 40 || k === 10233) { if (!music.next()) { toast(T("已经是最后一首")); } }
     }
 
+    /* ---------- 播放速度（issue #7，2026-12-18）---------- */
+
+    /* 菜单最上面「播放速度」那一行，左右键一档档调。所有片子共用一个、记在本地（每个账号一份），关掉应用再开也还是它；
+     * 不是 1 倍时浮层的时间后面写着，免得忘了调过。Telegram 的文件和网页链接（hls.js、httpSource）都是这个 <video>。
+     * 换片、跳转重开、换音轨都给 <video> 换 src：按规范 load 时 playbackRate 回到 defaultPlaybackRate，所以两个都设；
+     * 电视要是还是改回去了，有了元数据、放起来（playing）时再设一次，记一行 */
+    var RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+    S.rate = Store.rate();
+    function rateText(r) { return r + "x"; }
+    function applyRate(why) {
+        var r = S.rate;
+        try {
+            if (video.defaultPlaybackRate !== r) { video.defaultPlaybackRate = r; }
+            /* 0 是自测暂停前让播放头停一下设的（selftest.js），不去动它 */
+            if (video.playbackRate !== r && video.playbackRate !== 0) {
+                if (why) { R("播放速度是 " + video.playbackRate + "x（" + why + "），设回 " + rateText(r)); }
+                video.playbackRate = r;
+            }
+        } catch (e) { R("播放速度设不上：" + errStr(e)); }
+    }
+    applyRate("");
+    video.addEventListener("loadedmetadata", function () { applyRate("有了元数据"); });
+    video.addEventListener("playing", function () { applyRate("放起来"); });
+    function stepRate(dir) {
+        var i = RATES.indexOf(S.rate), old = S.rate;
+        i = i < 0 ? RATES.indexOf(1) : i + dir;
+        if (i < 0 || i >= RATES.length) { return; }
+        S.rate = RATES[i];
+        Store.setRate(S.rate);
+        applyRate("");
+        R("播放速度 " + rateText(old) + " → " + rateText(S.rate) + "（t=" + video.currentTime.toFixed(1) + "，电视上现在是 " + video.playbackRate + "x）");
+    }
+
     /* ---------- 菜单（播放时长按确认键）---------- */
 
     S.menu = null;
     function menuRows() {
         var rows = [], tr = S.tracks || { audio: [], subs: [] }, ss = S.subs;
+        rows.push({ h: T("播放速度") });
+        rows.push({ label: "← " + rateText(S.rate) + (S.rate === 1 ? paren(T("正常")) : "") + " →", speed: true, act: closeMenu });
         if (tr.audio.length > 1) {
             rows.push({ h: T("音轨") });
             tr.audio.forEach(function (a, i) {
@@ -2054,6 +2090,7 @@
         var x = r[m.focus];
         if (!x) { return; }
         if (x.adjust && (k === 37 || k === 39)) { setSubOffset(k === 39 ? 0.5 : -0.5); m.rows = menuRows(); drawMenu(); return; }
+        if (x.speed && (k === 37 || k === 39)) { stepRate(k === 39 ? 1 : -1); m.rows = menuRows(); drawMenu(); return; }
         if (k === 13 && x.act) { x.act(); }
     }
 

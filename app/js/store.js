@@ -61,6 +61,11 @@ var Store = (function () {
         write(PRKEY, prefs);
     }
 
+    /* 播放速度（issue #7，2026-12-18）：菜单里选的，所有片子共用一个（不是每部片子一份），关掉应用再开也还是它。只认 0.5–2 倍 */
+    var RATEKEY = mine("tg.rate.v1");
+    function rate() { var r = +read(RATEKEY, 1); return r >= 0.5 && r <= 2 ? r : 1; }
+    function setRate(r) { write(RATEKEY, r); }
+
     /* 当文件发的片子没有时长（Telegram 不知道），放过一次才知道：fileKey → 秒，留 500 个 */
     var DKEY = "tg.dur.v1", durs = read(DKEY, {});
     function dur(key) { return (durs[key] && durs[key].d) || 0; }
@@ -192,5 +197,5 @@ var Store = (function () {
         return put("cover", key, v, 800);    // 缩略图 20–40KB，800 张 ~30MB
     }
 
-    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
+    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
 })();

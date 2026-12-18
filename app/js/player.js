@@ -1257,7 +1257,7 @@ var Player = (function () {
                     var dt = (now - lastLine) / 1000;
                     R("状态 t=" + t.toFixed(0) + "/" + sess.duration.toFixed(0) + " 前方 " + (frontier() - t).toFixed(0) + "s 下载 " +
                       ((sess.bytes - lastBytes) / 1048576 / dt).toFixed(2) + "MB/s 窗口 " + mb(sess.lanes.reduce(function (n, l) { return n + l.win.total; }, 0)) + "（" + sess.lanes.length + " 路）卡顿 " + stalls +
-                      (video.paused ? " 暂停着" : "") + scene(sess, true));
+                      (video.paused ? " 暂停着" : "") + (video.playbackRate !== 1 ? " " + video.playbackRate + " 倍速" : "") + scene(sess, true));
                     sess.winGap = 0;
                     lastLine = now;
                     lastBytes = sess.bytes;

@@ -90,14 +90,15 @@ zsh tools/deploy.sh --diag                       # 诊断日志在电视上走�
 zsh tools/deploy.sh --loginexpiry                # 扫码页上后台线程的连接作废，看是不是重连、换码（3 步，2 分钟；会添加一个账号再取消）
 zsh tools/deploy.sh --samples                    # README「拿什么试」那几部片在电视上走一遍：archive.org 解析 + 1080p 连放 + 快进，Sintel MKV + 字幕，
                                                  # 加 test/media 里两部声音条目要改写的、一段分段 MP4、暂停 6 秒再放、标成 MP4 的 TS、250MB 的分段 MP4 和两小时的 TS 跳到一半、archive.org 合集当列表、声音 / 画面解不了，
-                                                 # 12-13 加的：暂停 25 秒再放不当场重开、读头挂住有看门狗、冻过之后的解码出错先原样重开、画面超出电视说清楚（37 步，约 4 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
+                                                 # 12-13 加的：暂停 25 秒再放不当场重开、读头挂住有看门狗、冻过之后的解码出错先原样重开、画面超出电视说清楚，
+                                                 # 12-18 加的：播放速度（菜单里调、量播放头走多快、跳转之后还在、换一部片子记着、调回 1 倍）（43 步，约 6 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --legacy                     # 在这台（有 BigInt 的）电视上强制用老电视那份 mtcute：正常那份、老那份各放同一部片子对照
 zsh tools/deploy.sh --music                      # 音乐在电视上走一遍：MP3 → FLAC（软件解）→ M4A，换歌、快进、返回接着放，<audio> 不收的 WAV / MP3 / M4A 改用 Web Audio（15 步）；先开 RATE=0 LAT=0 node test/serve.mjs
 TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下好的版本：到主页查到测试版本，tizen run 开别的应用一分多钟再开回来，应当重新加载（3 步）
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / n_nomoov.mp4，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
 ```
 **自测构建（--diag / --loginexpiry / --samples / --music / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
@@ -135,7 +136,8 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
 - **`video.src`（三星自己的播放器）放网上的 MP4 不可靠**：网页链接里的 MP4 走播放引擎（`Web.httpSource`）。音频做成 blob 给 `<audio>` 是好的。
   → [docs/网页链接.md](docs/网页链接.md)
 - **遥控器**：长按确认 650ms 开菜单，按住时的自动重复不算新的一下；在卡片上按确认进播放器 / 音乐画面，那一下的重复和松开也落在里面，
-  等松开过一次才认确认键（`S.enterArmed`）。**CSS 滤镜在电视上很贵**，模糊用小图拉伸。→ [docs/界面.md](docs/界面.md)
+  等松开过一次才认确认键（`S.enterArmed`）。菜单最上面是**播放速度**（0.5–2 倍，左右键调；所有片子共用、每个账号记一份、重开还是它，issue #7）。
+  **CSS 滤镜在电视上很贵**，模糊用小图拉伸。→ [docs/界面.md](docs/界面.md)
 - **界面文字**：写中文、套 `T()`（app.js）/ `tx()`（别的文件），英文在 i18n.js，**西语、葡语在 lang-es.js / lang-pt.js，加一句三张表都加**；
   `test/i18n.mjs` 卡着。**界面语言没手动选过就跟系统语言、什么都不存**
   （1.2.9 以前外国新用户第二次打开会变中文；被那样存成 zh 的一次性改回 en，`tg.lang.fix1`）。→ [docs/界面.md](docs/界面.md)
@@ -152,7 +154,7 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
 - **电视上还没验证**：Tizen 5.0 / 5.5 / 6.x 真机；AC-3 有没有声音；换音轨重开停在原处；真遥控器的长按；下一集倒计时；切换界面语言；
   添加 / 切换 / 退出账号；在电视上用遥控器填 API ID；`<audio>` 不收的 MP3 / M4A 用 `decodeAudioData` 解不解得了（日志「改用 Web Audio 放起来了 / 也放不了」）；
   下载卡死时哪一步让字节回来（「字节又来了」）；去掉 `fiel` / `chrm` 之后 Tizen 5.5 收不收 init 段；暂停久了再放画面不走（「接着放（暂停了…）」，
-  12-13 查出至少一部分是监视自己当场重开，改了之后还有没有）；主 DC 下载卡死时重新加载救不救得回来（「下载卡住了（…）：重新加载」之后出没出画面）。看到这些的日志再划掉。
+  12-13 查出至少一部分是监视自己当场重开，改了之后还有没有）；主 DC 下载卡死时重新加载救不救得回来（「下载卡住了（…）：重新加载」之后出没出画面）；非 1 倍速时的声音（日志看不出，要听）。看到这些的日志再划掉。
 
 ## 专题（docs/）
 

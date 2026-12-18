@@ -44,9 +44,9 @@ var I18n = (function () {
         /* ---------- index.html ---------- */
         "TG 视频": "TG Video",
         "← 换群": "← Groups",
-        "确认 暂停 · 长按确认 音轨 / 字幕 · ←→ ↑↓ 快进快退（按住越来越快）· 返回 回列表":
-            "OK pause · Hold OK audio / subtitles · ←→ ↑↓ seek (hold to go faster) · Back to the list",
-        "↑↓ 选 · 确认 · ←→ 调字幕时间 · 返回 关掉": "↑↓ choose · OK select · ←→ subtitle timing · Back close",
+        "确认 暂停 · 长按确认 速度 / 音轨 / 字幕 · ←→ ↑↓ 快进快退（按住越来越快）· 返回 回列表":
+            "OK pause · Hold OK speed / audio / subtitles · ←→ ↑↓ seek (hold to go faster) · Back to the list",
+        "↑↓ 选 · 确认 · ←→ 调速度、字幕时间 · 返回 关掉": "↑↓ choose · OK select · ←→ adjust · Back close",
         "接着放下一集": "Up next",
         "登录 Telegram": "Sign in to Telegram",
         "手机打开 Telegram →<br><b>设置 → 设备 → 添加设备</b><br>扫右边这个码":
@@ -238,6 +238,8 @@ var I18n = (function () {
         "← 推迟 {0} 秒 →": "← Delay {0} s →",
         "← 提前 {0} 秒 →": "← Advance {0} s →",
         "← 不调 0.0 秒 →": "← No shift (0.0 s) →",
+        "播放速度": "Playback speed",
+        "正常": "normal",
         "下一集": "Next episode",
         "English": "English",
         "中文界面": "中文界面",

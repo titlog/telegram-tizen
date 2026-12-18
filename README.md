@@ -65,6 +65,9 @@ once the message is sent.
   section of the menu; when playback keeps stalling the app suggests a smaller one, and when the TV can't decode the
   original it switches to one by itself and remembers that for the video. While a video opens or buffers, the screen
   shows how much has downloaded and how fast, or says when no data is arriving.
+- **Playback speed** from 0.5x to 2x (0.5, 0.75, 1, 1.25, 1.5, 1.75, 2): the top row of the hold-OK menu, changed
+  with Left / Right. It applies to every video and is kept when you restart the app; while it isn't 1x, the time under
+  the progress bar shows it.
 - **Audio tracks and subtitles.** Hold OK while a video plays to open a menu: switch audio tracks (dubs, original,
   commentary), turn subtitles on, or shift their timing in 0.5 s steps. Subtitles can come from inside the file
   (mov_text in MP4; SRT, ASS and PGS image subtitles in MKV) or from an `.srt` / `.ass` / `.vtt` file posted in
@@ -112,7 +115,7 @@ part inside the brackets as the title.
 | Grid | Left on the first column | open the source list (Search and History are at the top; Account and the language switch are at the bottom) |
 | Grid | Back, twice | quit |
 | Player | OK, or Play/Pause | pause / resume |
-| Player | **hold OK** (about 1 s) | menu: audio track, subtitles, subtitle timing, quality, next episode |
+| Player | **hold OK** (about 1 s) | menu: playback speed, audio track, subtitles, subtitle timing, quality, next episode |
 | Player | Left / Right | −/+ 15 s; keep holding and the steps grow to 30 s, 1 min, 2 min, 5 min |
 | Player | Up / Down, or Fast-forward / Rewind | +/− 1 min; holding grows to 2, 5, 10, 15 min |
 | Player | Back | back to the grid (your position is saved) |

@@ -280,6 +280,8 @@ const goto = async (pred) => {
   if (want < 0) { console.log('  ✗ 菜单里没有要找的那行'); return; }
   await key(want > cur ? 40 : 38, Math.abs(want - cur));
 };
+/* 字幕时间那一行（播放速度那行也是「← … →」，写的是 1.5x 这样） */
+const offsetRow = r => r.trim().endsWith('→') && !/\dx\b/.test(r);
 /* 一段时间里字幕出现过哪些（取样那一刻可能正好在两句之间） */
 const subsSeen = async (ms) => { const seen = new Set(); const t0 = Date.now();
   while (Date.now() - t0 < ms) { for (const sel of ['#sub', '#subtop']) { const x = await txt(sel); if (x) seen.add(x); } await sleep(250); }
@@ -384,8 +386,8 @@ await goto(r => r.includes(L('群里的文件', 'file in the group'))); await ke
 console.log('  外挂字幕（GBK）t=' + (await vt()).toFixed(1) + '：' + await txt('#sub'));
 await shot('23-sub-file');
 await hold(13, 900); await sleep(300);
-await goto(r => r.trim().endsWith('→')); await key(39, 2); await sleep(300);
-console.log('  字幕时间：' + (await menuRows()).filter(r => r.trim().endsWith('→')).join(''));
+await goto(offsetRow); await key(39, 2); await sleep(300);
+console.log('  字幕时间：' + (await menuRows()).filter(offsetRow).join(''));
 await shot('24-offset');
 await key(10009); await sleep(300);
 await key(13); await sleep(600);
@@ -583,6 +585,53 @@ if (!process.env.ONLY || process.env.ONLY === 'history') {
   await toRailItem(/^(播放记录|History)/);
   console.log('  清空之后：' + await txt('#empty'));
   await key(10009); await sleep(300);
+}
+
+/* ---------- 播放速度（ONLY=speed；issue #7）：菜单最上面一行左右键调；换音轨重开、换一部片子、重新加载页面都还是它；调回 1 倍 ---------- */
+if (!process.env.ONLY || process.env.ONLY === 'speed') {
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const rate = () => page.evaluate(() => document.getElementById('v').playbackRate);
+  const pace = async (ms) => { const a = await vt(), t = Date.now(); await sleep(ms); return ((await vt()) - a) / ((Date.now() - t) / 1000); };
+  const speedRow = async () => { await hold(13, 900); await sleep(300); await goto(r => /\dx\b/.test(r) && r.trim().endsWith('→')); await sleep(200); };
+  await search('双音轨'); await key(13); await sleep(3500);
+  await speedRow();
+  const rows = await menuRows();
+  ok(/^# (播放速度|Playback speed|Velocidad de reproducción|Velocidade de reprodução)/.test(rows[0]) && /^> ← 1x[（ (]*(正常|normal)/.test(rows[1]), '菜单最上面是播放速度、1x（正常）、光标挪得上去：' + rows.slice(0, 3).join(' | '));
+  await key(39, 2); await sleep(300);
+  const row = (await menuRows())[1];
+  await shot('60-speed-menu');
+  await key(13); await sleep(300);
+  const p1 = await pace(3000);
+  ok(/1\.5x/.test(row) && !(await page.evaluate(() => document.getElementById('menu').classList.contains('on'))) && await rate() === 1.5 && Math.abs(p1 - 1.5) < 0.25,
+     `右键两下 1.5 倍：那行「${row.trim()}」，确认键关菜单，<video> ${await rate()}x，播放头 3 秒走 ${p1.toFixed(2)} 倍`);
+  await key(457); await sleep(300);
+  ok(/1\.5x/.test(await txt('#ov-time')), '浮层写着速度：' + await txt('#ov-time'));
+  await shot('61-speed-overlay');
+  /* 换音轨 = 同一部片子换 src 重开 */
+  await hold(13, 900); await sleep(300);
+  await goto(r => /导演评论|director/i.test(r)); await key(13); await sleep(3500);
+  const p2 = await pace(3000);
+  ok(await rate() === 1.5 && Math.abs(p2 - 1.5) < 0.25, `换音轨重开之后还是 1.5 倍（${await rate()}x，${p2.toFixed(2)} 倍）`);
+  await key(10009); await sleep(800);
+  await search('测试剧'); await key(13); await sleep(3000);
+  ok(await rate() === 1.5, `换一部片子还是 1.5 倍（${await rate()}x）`);
+  await key(10009); await sleep(800);
+  await page.reload(); await sleep(2500);
+  ok(await page.evaluate(() => Store.rate()) === 1.5, '重新加载（关掉再开）之后记着 1.5');
+  await search('双音轨'); await key(13); await sleep(3500);
+  const p3 = await pace(3000);
+  ok(await rate() === 1.5 && Math.abs(p3 - 1.5) < 0.25, `重新加载之后放：${await rate()}x，${p3.toFixed(2)} 倍`);
+  await speedRow(); await key(37, 6); await sleep(200);
+  const low = (await menuRows())[1];
+  await key(39, 1); await key(13); await sleep(300);
+  ok(/0\.5x/.test(low) && await rate() === 0.75, `往左到头是 0.5x（「${low.trim()}」），再往右一档 0.75x（${await rate()}x）`);
+  await speedRow(); await key(39, 1); await key(13); await sleep(300);
+  await key(457); await sleep(300);
+  ok(await rate() === 1 && await page.evaluate(() => Store.rate()) === 1 && !/\dx\b/.test(await txt('#ov-time')), `调回 1 倍：存的 1，浮层「${await txt('#ov-time')}」`);
+  const r = await ring();
+  ok(/播放速度 1x → 1\.25x/.test(r) && /播放速度 1\.25x → 1\.5x/.test(r), '日志有调速度那一行：' + (r.split('\n').filter(l => /播放速度/.test(l)).slice(0, 4).map(l => l.replace(/^.* app: /, '')).join(' / ')));
+  await key(10009); await sleep(800);
 }
 
 /* ---------- 出错时提示到 GitHub 报（ONLY=report）：搜索出错、放不了、启动时连不上都带着码；设置页一直挂着码 ---------- */

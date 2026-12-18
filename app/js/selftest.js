@@ -227,6 +227,51 @@
         }
     }
 
+    /* ---------- 播放速度（issue #7，2026-12-18）---------- */
+    /* 播放头这么多毫秒走了几倍（卡住、跳转的时候量出来的不算数，调用的地方挑稳的时候量） */
+    async function pace(ms) { var a = vid().currentTime, t = performance.now(); await wait(ms); return (vid().currentTime - a) / ((performance.now() - t) / 1000); }
+    function near(x, want) { return Math.abs(x - want) <= want * 0.15; }
+    /* 长按确认开菜单，光标挪到最上面「播放速度」那一行 */
+    async function toSpeedRow() {
+        await hold(13, 900);
+        var rows = await until(function () { var r = menuRows(); return r.length ? r : null; }, 3000) || [];
+        for (var i = rows.findIndex(function (x) { return x[0] === ">"; }); i > 0; i--) { key(38); await wait(120); }
+        return menuRows();
+    }
+    async function speedSteps(logged) {
+        var rows = await toSpeedRow(), row0 = rows[0] || "";
+        check("菜单最上面一行是播放速度、写着 1x（正常）、光标能挪上去", /^>.*1x.*(正常|normal)/.test(row0), rows.slice(0, 3).join(" | ") || "菜单没开");
+        key(39); await wait(200); key(39); await wait(300);
+        var row = menuRows()[0] || "";
+        press(13); await wait(300);
+        var p = await pace(6000);
+        check("右键两下调到 1.5 倍：那一行跟着变、确认键关菜单、电视上 1.5x、播放头 6 秒走 1.5 倍", /1\.5x/.test(row) && !document.querySelector("#menu.on") &&
+              vid().playbackRate === 1.5 && near(p, 1.5), "那行「" + row + "」，电视上 " + vid().playbackRate + "x，" + p.toFixed(2) + " 倍");
+        await toSpeedRow();
+        key(39); await wait(200); key(39); await wait(200); key(39); await wait(200);          // 1.75 → 2 → 到头了不动
+        press(13); await wait(300);
+        p = await pace(6000);
+        check("调到 2 倍（再往右到头了不动）：播放头 6 秒走 2 倍", Store.rate() === 2 && vid().playbackRate === 2 && near(p, 2), "存的 " + Store.rate() + "，电视上 " + vid().playbackRate + "x，" + p.toFixed(2) + " 倍");
+        /* 跳出缓冲（10 分钟以后）：重开读取，速度还在 */
+        var to = vid().currentTime + 600, tj = Date.now();
+        window.__app.seekTo(to);
+        var at = await until(function () { var v = vid(); return Math.abs(v.currentTime - to) < 15 && !v.paused && !v.seeking && v.readyState >= 3 ? true : null; }, 30000);
+        var landMs = Date.now() - tj;
+        if (at) { await wait(1500); }
+        p = at ? await pace(5000) : 0;
+        check("2 倍时往后跳 10 分钟（没下载到的地方）：落到附近、还是 2 倍", !!at && vid().playbackRate === 2 && near(p, 2),
+              at ? landMs + "ms 落到，电视上 " + vid().playbackRate + "x，" + p.toFixed(2) + " 倍，「设回」" + logged(/播放速度是 .*设回/) + " 行" : "30 秒没落到：" + stateNow());
+        await toSpeedRow();
+        for (var i = 0; i < 7; i++) { key(37); await wait(150); }           // 2 → 0.5，再往左到头了不动
+        press(13); await wait(300);
+        p = await pace(6000);
+        check("调到 0.5 倍：播放头 6 秒走 0.5 倍", Store.rate() === 0.5 && vid().playbackRate === 0.5 && near(p, 0.5), "电视上 " + vid().playbackRate + "x，" + p.toFixed(2) + " 倍");
+        /* 暂停再接着放，速度不丢 */
+        press(13); await wait(2000); press(13); await wait(1500);
+        p = await pace(4000);
+        check("0.5 倍时暂停再接着放：还是 0.5 倍", vid().playbackRate === 0.5 && near(p, 0.5), p.toFixed(2) + " 倍");
+    }
+
     /* 这台电脑上 test/serve.mjs 给的测试片（RATE=0 LAT=0 node test/serve.mjs；生成命令在 test/check.mjs 头），和 sintel() 一样
      * 只把这一部的 TG.source 换成 HTTP。11-14：声音条目是 QuickTime 写法（mp4a 在 wave 里）的、Opus 声道数和 dOps 对不上的，
      * 电视的 MP4 解析器 init 段一进去就拒；mp4.js 改写成 ISO 写法之后要放得起来 */
@@ -237,6 +282,9 @@
         catch (e) { check(what, false, "取不到 " + name + "（先开 RATE=0 LAT=0 node test/serve.mjs）：" + (e && e.message)); return; }
         var it = { key: "selftest:" + name, fileKey: "selftest:" + name, title: name + "（自测）", fileName: name, asFile: true, size: src.size,
                    duration: 12, date: new Date(), msg: { id: 0, chat: { id: 0 } }, info: { year: "", rating: "", director: "" }, mime: "video/mp4", http: url };
+        /* 读头的看门狗要真的去读头：这部的 moov 上一轮存进了缓存（整台电视共用，按 fileKey），就不读了，挂住的成了读媒体的请求，
+         * 接手的是出画面的看门狗（12-18 第二轮这样失败过）。换一个这次才有的 fileKey */
+        if (expect.headHang) { it.fileKey += "|" + Date.now(); }
         /* expect.headHang（12-13）：头到手之前第一个不从 0 开始的请求（moov 在文件尾那一跳）一直挂着、一个字节不给，直到被踢断 ——
          * 读头的看门狗 20 秒后要「重开读取」，之后放得起来（12-11 两台「跳到 452.5MB 去读」之后 39–101 秒没下文） */
         if (expect.headHang) {
@@ -325,11 +373,11 @@
                 /* 暂停 25 秒再接着放（12-13）：前面攒够了、字节停着，暂停前让播放头停一下（playbackRate 0，电视不认就算了）——
                  * 12-10 7hxy3b23：暂停几分钟再按接着放，监视当场判「卡了 20 秒」重开、扔掉攒好的缓冲。接着放之后 3 秒内要走、不能有「卡了 20 秒」 */
                 await wait(4000);
-                var rate0 = false;
+                var rate0 = false, rateWas = vid().playbackRate;
                 try { vid().playbackRate = 0; rate0 = vid().playbackRate === 0; } catch (e) {}
                 await wait(300);
                 press(13);
-                try { vid().playbackRate = 1; } catch (e) {}
+                try { vid().playbackRate = rateWas; } catch (e) {}
                 await wait(25000);
                 var from = logs.length, b2 = vid().currentTime, t2 = Date.now();
                 press(13);
@@ -347,6 +395,23 @@
                 press(13);
                 var go = await until(function () { return vid().currentTime > b + 0.5 && !vid().paused ? true : null; }, 3000);
                 check("暂停 6 秒再接着放，3 秒内走起来", !!go, go ? (Date.now() - t1) + "ms，" + b.toFixed(1) + " → " + vid().currentTime.toFixed(1) : "没走：" + stateNow() + "，readyState " + vid().readyState);
+            }
+            if (ok && expect.speed) { await speedSteps(logged); }
+            if (ok && expect.rateKept) {
+                /* 换一部片子：上一部调的速度还在（记在本地、所有片子共用），浮层上写着；再在菜单里调回 1 倍 */
+                var v0 = vid().playbackRate, p0 = await pace(5000);
+                key(457); await wait(300);          // 信息键：播放器里不做别的，只叫出浮层
+                var ovr = txt("ov-time");
+                check("换一部片子还是 " + expect.rateKept + " 倍：电视上 " + v0 + "x、播放头 5 秒走 " + p0.toFixed(2) + " 倍、浮层写着",
+                      v0 === expect.rateKept && near(p0, expect.rateKept) && ovr.indexOf(expect.rateKept + "x") >= 0, "浮层「" + ovr + "」");
+                await toSpeedRow();
+                for (var k = 0; k < 6 && Store.rate() !== 1; k++) { key(Store.rate() < 1 ? 39 : 37); await wait(200); }
+                var row1 = menuRows()[0] || "";
+                press(13); await wait(300);
+                var p1 = await pace(4000);
+                key(457); await wait(300);
+                check("菜单里调回 1 倍：菜单那行写「正常」、播放头按 1 倍走、浮层不再写速度", Store.rate() === 1 && vid().playbackRate === 1 && near(p1, 1) &&
+                      /正常|normal/.test(row1) && !/\dx/.test(txt("ov-time")), "那行「" + row1 + "」，" + p1.toFixed(2) + " 倍，浮层「" + txt("ov-time") + "」");
             }
             await backHome();
         } finally {
@@ -396,7 +461,8 @@
             await localPlay("ts/long.ts", "两小时的 TS 放起来", { jump: 0.5 });
             await webPlay("Sita_Sings_the_Blues", true);
             await webPlay("TheGeneral1926", false);
-            await sintel();
+            /* 12-18 起 download.blender.org 上的 MKV 只剩 .zip（原地址 404）：取不到就记一步失败、接着测后面的，不整个中止 */
+            try { await sintel(); } catch (e) { check("Sintel MKV", false, "取不到 " + SINTEL + "：" + (e && e.message)); }
             await altCheck("备选清晰度");
             /* 出画面前解码出错、没有备选（11-29）：声音坏了 → 不带声音放起来、说一声；画面坏了 → 不带声音也放不了、照常报错 */
             await localPlay("a_h264_fast.mp4", "声音解不了 → 不带声音放起来、说一声", { corrupt: "audio" });
@@ -407,6 +473,11 @@
             await localPlay("b_h264_moovend.mp4", "读文件头的请求挂住 → 20 秒后看门狗重开读取、放起来", { headHang: true });
             await localPlay("a_h264_fast.mp4", "冻过之后出画面前解码出错 → 先原样重开一次，再不带声音放起来", { corrupt: "audio", freeze: 7000 });
             await localPlay("a_h264_fast.mp4", "画面超出这台电视（带宽高问说不认）→ 说清楚、不当出事", { corrupt: "video", tooBig: true });
+            /* 播放速度（issue #7，12-18）：菜单里调、量播放头走多快、跳转重开后还在；换一部片子还是那个速度，再调回 1 倍 */
+            try {
+                await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测播放速度）", { speed: true });
+                await localPlay("a_h264_fast.mp4", "换一部片子放起来（上一部调成了 0.5 倍）", { rateKept: 0.5 });
+            } finally { if (Store.rate() !== 1) { Store.setRate(1); R("播放速度没调回 1 倍，直接改了存的（这次运行界面上还是旧的）"); } }
         } catch (e) { R("中止：" + (e && e.message)); }
         R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
     }
