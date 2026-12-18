@@ -14,7 +14,7 @@
  * Sintel 正片：官方的 MKV（H.264 1080p + AC-3 5.1 + 10 条内嵌字幕）截一分钟。音频转成 AAC —— 桌面 Chrome 的 MSE 不认 AC-3（电视认）。
  * 视频原样拷贝时从 104 秒前面那个关键帧（98.958 秒）开始，音频要从同一处单独转，不然开头 5 秒没有声音、音视频缓冲的交集
  * 从 5 秒起，播放头停在 0 走不动（第一次就这么截的）：
- *   S=https://download.blender.org/durian/movies/Sintel.2010.1080p.mkv; cd test/media/readme
+ *   S=https://archive.org/download/satplus-sintel/Sintel.2010.1080p.mkv; cd test/media/readme   # download.blender.org 上只剩 .zip 了，archive.org 这份和官方 MD5 一样
  *   ffmpeg -ss 104 -i $S -t 62 -map 0:v -map 0:s -c copy v.mkv && ffmpeg -ss 98.958 -i $S -t 67.2 -map 0:a:0 -c:a aac -ac 2 -b:a 192k a.mka
  *   ffmpeg -i v.mkv -i a.mka -map 0:v -map 1:a -map 0:s -c copy -metadata:s:a:0 title= -metadata:s:a:0 language=eng sintel_part.mkv
  * 中文是官方另外给的外挂字幕（GBK），按截出来那段的起点（98.958 秒 = 内嵌英文字幕和它前两句的差）挪过时间、还是 GBK：

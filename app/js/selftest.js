@@ -136,10 +136,11 @@
     }
 
     /* --samples：README「拿什么试」那几部片在电视上走一遍（2026-10-26）。不往 Telegram 群里发东西 —— archive.org 的片子页直接交给
-     * 应用的播放器（和群里的链接卡片一样走 web.js + sites.js）；Sintel 官方的 MKV（H.264 + AC-3 5.1 + 10 条字幕）和中文外挂字幕从
-     * download.blender.org 读：只把这一部的 TG.source / subtitlesFor / download 换成 HTTP，MKV 拆块、MSE、选字幕、菜单都是真的。 */
+     * 应用的播放器（和群里的链接卡片一样走 web.js + sites.js）；Sintel 官方的 MKV（H.264 + AC-3 5.1 + 10 条字幕）和中文外挂字幕
+     * 用 HTTP 读：只把这一部的 TG.source / subtitlesFor / download 换成 HTTP，MKV 拆块、MSE、选字幕、菜单都是真的。
+     * MKV 从 archive.org 读：download.blender.org 2026-12-15 起只发 .zip（原地址 404），archive.org 那份 MD5 和官方的 .md5 一样 */
     var IA = ["Sita_Sings_the_Blues", "TheGeneral1926", "his_girl_friday"], aacCounted = null;
-    var SINTEL = "https://download.blender.org/durian/movies/Sintel.2010.1080p.mkv", CHS = "https://download.blender.org/durian/subs/sintel_chs.srt";
+    var SINTEL = "https://archive.org/download/satplus-sintel/Sintel.2010.1080p.mkv", CHS = "https://download.blender.org/durian/subs/sintel_chs.srt";
     function up(code) { var e = document.createEvent("Event"); e.initEvent("keyup", true, true); e.keyCode = code; document.dispatchEvent(e); }
     function press(code) { key(code); up(code); }
     async function hold(code, ms) { var t0 = Date.now(); while (Date.now() - t0 < ms) { key(code); await wait(100); } up(code); }
@@ -461,7 +462,7 @@
             await localPlay("ts/long.ts", "两小时的 TS 放起来", { jump: 0.5 });
             await webPlay("Sita_Sings_the_Blues", true);
             await webPlay("TheGeneral1926", false);
-            /* 12-18 起 download.blender.org 上的 MKV 只剩 .zip（原地址 404）：取不到就记一步失败、接着测后面的，不整个中止 */
+            /* 片子在别人的网站上（12-18 download.blender.org 上的就没了，404）：取不到就记一步失败、接着测后面的，不整个中止 */
             try { await sintel(); } catch (e) { check("Sintel MKV", false, "取不到 " + SINTEL + "：" + (e && e.message)); }
             await altCheck("备选清晰度");
             /* 出画面前解码出错、没有备选（11-29）：声音坏了 → 不带声音放起来、说一声；画面坏了 → 不带声音也放不了、照常报错 */

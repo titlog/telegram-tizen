@@ -71,9 +71,10 @@
 
 下面这些都能合法转发，顺带把几样主要功能走一遍：
 
-- **MKV、多条字幕、外挂中文字幕**：Blender 官方的 [`Sintel.2010.1080p.mkv`](https://download.blender.org/durian/movies/)
-  （1.1GB，H.264 1080p + AC-3 5.1 + 10 条内嵌字幕）和中文字幕 [`sintel_chs.srt`](https://download.blender.org/durian/subs/)，
-  当文件发进你的群。字幕文件改成和片子同名（`Sintel.2010.1080p.chs.srt`），电视会自动配上。
+- **MKV、多条字幕、外挂中文字幕**：Blender 官方的 `Sintel.2010.1080p.mkv`（1.1GB，H.264 1080p + AC-3 5.1 + 10 条内嵌字幕）
+  和中文字幕 [`sintel_chs.srt`](https://download.blender.org/durian/subs/)，当文件发进你的群。Blender 现在发的是压缩包
+  （[`Sintel.2010.1080p.mkv.zip`](https://download.blender.org/durian/movies/)，先解压）；archive.org 上有
+  [同一个文件](https://archive.org/download/satplus-sintel/Sintel.2010.1080p.mkv)，不用解压（MD5 和 Blender 给的 `.md5` 一样）。字幕文件改成和片子同名（`Sintel.2010.1080p.chs.srt`），电视会自动配上。
 - **网页链接**：把 archive.org 的片子页链接发进群，比如 `https://archive.org/details/Sita_Sings_the_Blues`（1080p 动画）、
   `https://archive.org/details/TheGeneral1926`、`https://archive.org/details/his_girl_friday`。它的
   [Feature Films](https://archive.org/details/feature_films) 合集里还有很多老电影：把合集页（再比如

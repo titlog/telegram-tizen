@@ -127,9 +127,11 @@ Seeks are applied 0.7 s after you stop pressing, so you can press several times 
 
 All of these can be shared legally, and between them they exercise the main features:
 
-- **MKV, many subtitle tracks, a subtitle file**: Blender's official
-  [`Sintel.2010.1080p.mkv`](https://download.blender.org/durian/movies/) (1.1 GB, H.264 1080p + AC-3 5.1 + ten subtitle
-  tracks), sent to your group as a file. Subtitles in more languages are at
+- **MKV, many subtitle tracks, a subtitle file**: Blender's official `Sintel.2010.1080p.mkv` (1.1 GB, H.264 1080p +
+  AC-3 5.1 + ten subtitle tracks), sent to your group as a file. Blender now ships it zipped
+  ([`Sintel.2010.1080p.mkv.zip`](https://download.blender.org/durian/movies/), unzip it first); archive.org has
+  [the same file](https://archive.org/download/satplus-sintel/Sintel.2010.1080p.mkv) unzipped (its MD5 matches
+  Blender's `.md5`). Subtitles in more languages are at
   [download.blender.org/durian/subs](https://download.blender.org/durian/subs/); name one like the film
   (`Sintel.2010.1080p.chs.srt`) and post it in the same group, and the TV pairs them.
 - **Web links**: post archive.org film pages in the group, for example
