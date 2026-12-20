@@ -65,6 +65,10 @@ var Store = (function () {
     var RATEKEY = mine("tg.rate.v1");
     function rate() { var r = +read(RATEKEY, 1); return r >= 0.5 && r <= 2 ? r : 1; }
     function setRate(r) { write(RATEKEY, r); }
+    /* 上次转发到哪（issue #8，2026-12-19）：下次打开转发列表光标落在它上面 */
+    var FWDKEY = mine("tg.fwdLast.v1");
+    function fwdLast() { return read(FWDKEY, null); }
+    function setFwdLast(id) { write(FWDKEY, id); }
 
     /* 当文件发的片子没有时长（Telegram 不知道），放过一次才知道：fileKey → 秒，留 500 个 */
     var DKEY = "tg.dur.v1", durs = read(DKEY, {});
@@ -197,5 +201,5 @@ var Store = (function () {
         return put("cover", key, v, 800);    // 缩略图 20–40KB，800 张 ~30MB
     }
 
-    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
+    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, fwdLast: fwdLast, setFwdLast: setFwdLast, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
 })();

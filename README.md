@@ -2,16 +2,16 @@
 
 **English · [中文](README.zh.md)**
 
-A player for the videos in your Telegram groups and channels, on Samsung Tizen TVs. Sign in by scanning a QR
-code with your phone; the groups and channels that contain videos are on the left, a grid of their videos on the
-right, and the remote plays them. It plays while it downloads, so a multi-gigabyte film starts in seconds and
-you can jump anywhere in it. The TV connects to Telegram directly, with no server in between, and your session
-stays on the TV.
+A player for the videos in your Telegram groups and channels, on Samsung Tizen TVs. Sign in by scanning a QR code
+with your phone; Saved Messages and the groups and channels that contain videos are on the left, a grid of their
+videos on the right, and the remote plays them. It plays while it downloads, so a multi-gigabyte film starts in
+seconds and you can jump anywhere in it. The TV connects to Telegram directly, with no server in between, and your
+session stays on the TV.
 
-A typical use: find a film on your phone, forward it to a group of your own, and play it on the TV. MP4s sent as
-videos, MKVs and MP4s sent as files, and links to `.m3u8` streams all play. This isn't screen mirroring: the TV
-downloads the original file itself, so the picture is as good as the original, and you can put your phone down
-once the message is sent.
+A typical use: find a film on your phone, forward it to Saved Messages (or a group of your own), and play it on
+the TV. MP4s sent as videos, MKVs and MP4s sent as files, and links to `.m3u8` streams all play. This isn't screen
+mirroring: the TV downloads the original file itself, so the picture is as good as the original, and you can put
+your phone down once the message is sent.
 
 > **The interface is in English, Spanish, Portuguese or Chinese.** It follows the TV's system language — Spanish,
 > Portuguese or Chinese if the TV is set to one of those, English otherwise — and the last entry of the source list
@@ -49,8 +49,8 @@ once the message is sent.
 - **QR sign-in** with [mtcute](https://github.com/mtcute/mtcute), which runs in a worker so the interface stays
   responsive while data arrives. The session is kept when you reinstall the app. Two-step verification passwords are
   supported.
-- **Source list**: only the chats that contain videos. The app opens on the chat you used last and remembers how
-  far you got in every video.
+- **Source list**: only the chats that contain videos, Saved Messages included. The app opens on the chat you used
+  last and remembers how far you got in every video.
 - **Hand-written MP4, MKV and MPEG-TS parsers feeding Media Source Extensions.** Measured on the TV: a 2.6 GB, 3 h 39 min
   film shows its first frame in 5.8 s, and a jump to a part that is not downloaded yet plays in 0.6 s. Files whose
   audio and video are stored far apart (some 4K releases) are read along two paths so resuming does not have to
@@ -68,6 +68,10 @@ once the message is sent.
 - **Playback speed** from 0.5x to 2x (0.5, 0.75, 1, 1.25, 1.5, 1.75, 2): the top row of the hold-OK menu, changed
   with Left / Right. It applies to every video and is kept when you restart the app; while it isn't 1x, the time under
   the progress bar shows it.
+- **Forwarding.** On a video in the grid, or while it plays, press the red button (or the button with four coloured
+  dots) and pick Saved Messages or one of your groups or channels; OK forwards it. Only the groups and channels you can
+  post in are listed, and the one you used last is selected. The hold-OK menu has it too. Videos from a group or
+  channel that restricts forwarding can't be forwarded.
 - **Audio tracks and subtitles.** Hold OK while a video plays to open a menu: switch audio tracks (dubs, original,
   commentary), turn subtitles on, or shift their timing in 0.5 s steps. Subtitles can come from inside the file
   (mov_text in MP4; SRT, ASS and PGS image subtitles in MKV) or from an `.srt` / `.ass` / `.vtt` file posted in
@@ -113,9 +117,11 @@ part inside the brackets as the title.
 |---|---|---|
 | Grid | arrows, OK | move, play |
 | Grid | Left on the first column | open the source list (Search and History are at the top; Account and the language switch are at the bottom) |
+| Grid | Red (or the four-dots button) | forward the video to Saved Messages, a group or a channel |
 | Grid | Back, twice | quit |
 | Player | OK, or Play/Pause | pause / resume |
-| Player | **hold OK** (about 1 s) | menu: playback speed, audio track, subtitles, subtitle timing, quality, next episode |
+| Player | **hold OK** (about 1 s) | menu: playback speed, audio track, subtitles, subtitle timing, quality, next episode, forward |
+| Player | Red (or the four-dots button) | forward this video |
 | Player | Left / Right | −/+ 15 s; keep holding and the steps grow to 30 s, 1 min, 2 min, 5 min |
 | Player | Up / Down, or Fast-forward / Rewind | +/− 1 min; holding grows to 2, 5, 10, 15 min |
 | Player | Back | back to the grid (your position is saved) |
@@ -233,6 +239,8 @@ To update: `git pull`, then run `deploy.sh` again. Your session and watch histor
 - You sign in by QR code; the session is stored in the TV's IndexedDB and goes through no other server. Each account
   has its own database. Switching accounts needs no password — anyone holding the remote can switch. Signing an
   account out ends that session on Telegram's side and deletes that person's records from the TV.
+- Apart from a forward you ask for (the red button), the app only reads from Telegram: it doesn't post, delete or mark
+  anything as read.
 - The release package ships with this project's API ID and hash; built from source, it uses your own, which only go into
   your own package. One entered on the TV (if the built-in one stops working) is stored on the TV only.
 - Built from source, the app sends diagnostic logs just like the release package (from 1.1.4), and they can be
@@ -275,14 +283,14 @@ Conclusions and how to debug are in [`CLAUDE.md`](CLAUDE.md); the background and
 
 ```
 app/              the client (no build step; mtcute is bundled into js/tg.bundle.js, and js/tg.legacy.js for Tizen 5.0, by deploy.sh)
-  js/app.js         screens and remote keys: sign-in, grid, player, menu, next episode, search
+  js/app.js         screens and remote keys: sign-in, grid, player, menu, next episode, search, forwarding
   js/i18n.js        interface language: Chinese / English; Spanish and Portuguese in js/lang-es.js, js/lang-pt.js
   js/accounts.js    several accounts: one session database each, per-person local records
   js/apikey.js      which Telegram API ID to use: the one the package ships with, or one entered on the TV
   js/boot.js        which code this launch runs: the package's, or a newer signed version downloaded by the self-update
   js/update.js      self-update: check, download, verify the signature
   js/diag.js        diagnostic logs: an identity-scrubbed ring, sent to the developer when something goes wrong or by hand
-  js/tg.js          the Telegram layer: chats, videos (sent as videos and as files), search, subtitle files
+  js/tg.js          the Telegram layer: chats, videos (sent as videos and as files), search, subtitle files, forwarding
   js/player.js      MSE playback engine
   js/mp4.js         progressive MP4 → fragmented MP4
   js/mkv.js         MKV / WebM demuxer → fragmented MP4

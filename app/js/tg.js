@@ -192,18 +192,20 @@ var TG = (function () {
 
     async function logout() { try { await client.logOut(); } catch (e) {} }
 
-    /* 来源：收藏夹排第一，后面是最近的群 / 频道 / 私聊（不管里面有没有视频 —— 一个个去搜太慢；点进去是空的就写「没有视频」） */
+    /* 来源：最近的会话按 Telegram 里的顺序（置顶的在前），收藏夹、群 / 频道 / 私聊都列（不管里面有没有视频 —— 一个个去搜太慢；
+     * app 只把问出来有视频的放进来源栏）。收藏夹 10-01 起不列（用户自己习惯用自己建的群），12-20 加回来：用户说大部分人就是往收藏夹转，
+     * 而且转发（issue #8）能转进收藏夹，不列的话转进去的电视上看不到。名字写「收藏夹」（不写自己的名字），kind 是 self。 */
+    function chatName(c) { return !c ? "" : c.isSelf ? tx("收藏夹") : (c.title || c.displayName || ""); }
     function sources(limit) { return again(function () { return sourcesOnce(limit); }); }
     async function sourcesOnce(limit) {
-        var out = [];   // 不要收藏夹（用户 2026-10-01：习惯用自己建的一个群）
+        var out = [];
         var n = 0;
         for await (var d of client.iterDialogs({ limit: limit || 40, archived: "exclude" })) {
             var p = d.peer;
-            if (p.isSelf) { continue; }
             out.push({
                 id: p.id,
-                title: p.title || p.displayName || String(p.id),
-                kind: p.type === "user" ? "user" : (p.chatType === "channel" ? "channel" : "group"),
+                title: chatName(p) || String(p.id),
+                kind: p.isSelf ? "self" : p.type === "user" ? "user" : (p.chatType === "channel" ? "channel" : "group"),
                 /* 最后一条消息的编号：没变就不用再问这个会话有几个视频（app.js 的 loadSources） */
                 top: (d.raw && d.raw.topMessage) || 0
             });
@@ -346,6 +348,51 @@ var TG = (function () {
     }
     function download(doc) { return again(function () { return client.downloadAsBuffer(doc); }); }
 
+    /* 转发（issue #8，2026-12-19）。能转到哪：收藏夹排第一，后面按最近的顺序列群 / 频道里能发这种东西的 ——
+     * 频道要是创建者或有发帖权限；群里管理员都行，别人看自己被禁的和群默认禁的（视频 / 文件 / 音频，或者整个「媒体」）；
+     * 超大群只有管理员能发。私聊不列（issue 要的是收藏夹和群 / 频道，手滑转给一个人比转进自己的群尴尬），归档的不列（和来源栏一样），
+     * 片子所在的那个不列。判断宽一点：漏判的 Telegram 会拒，forward 那里说清楚 */
+    function canPost(p, item) {
+        if (p.type !== "chat" || p.isBanned || !p.isMember || (p.raw && p.raw.deactivated)) { return false; }
+        var t = p.chatType;
+        if (t === "channel") { return p.isCreator || !!(p.adminRights && p.adminRights.postMessages); }
+        if (t !== "group" && t !== "supergroup" && t !== "gigagroup") { return false; }
+        if (p.isCreator || p.isAdmin) { return true; }
+        if (t === "gigagroup") { return false; }
+        var flag = item.kind === "music" ? "sendAudios" : item.asFile ? "sendDocs" : "sendVideos";
+        return [p.permissions, p.defaultPermissions].every(function (x) { var r = x && x.raw; return !r || !(r.sendMedia || r[flag]); });
+    }
+    function targets(item) { return again(function () { return targetsOnce(item); }); }
+    async function targetsOnce(item) {
+        var from = item.msg.chat, out = from.isSelf ? [] : [{ id: "me", title: tx("收藏夹"), kind: "self" }], seen = 0;
+        for await (var d of client.iterDialogs({ limit: 200, archived: "exclude" })) {
+            var p = d.peer;
+            seen++;
+            if (p.id === from.id || !canPost(p, item)) { continue; }
+            out.push({ id: p.id, title: p.title || p.displayName || String(p.id), kind: p.chatType === "channel" ? "channel" : "group" });
+        }
+        out.seen = seen;
+        return out;
+    }
+    /* 这条消息自己不许转（来源开了内容保护）：不用问 Telegram */
+    function protectedMsg(item) { return !!(item && item.msg && item.msg.raw && item.msg.raw.noforwards); }
+    /* 转过去那条（Message）。FLOOD_WAIT 半分钟以内的 again 等完再试 */
+    async function forward(item, to) {
+        var r = await again(function () { return client.forwardMessagesById({ fromChatId: item.msg.chat.id, messages: [item.msg.id], toChatId: to }); });
+        return r && r[0] || null;
+    }
+    /* Telegram 拒了转发：说给人听的原因；不认得的回空（app.js 照原样写、当出事传） */
+    function forwardWhy(e) {
+        var s = String(e && e.message), m;
+        if (/CHAT_FORWARDS_RESTRICTED/.test(s)) { return tx("这个群 / 频道不许转发里面的东西"); }
+        if ((m = /SLOWMODE_WAIT_(\d+)/.exec(s))) { return tx("那个群开了慢速模式，{0} 秒后才能再发", m[1]); }
+        if ((m = /FLOOD_WAIT_(\d+)/.exec(s))) { return tx("Telegram 让等 {0} 秒再转", m[1]); }
+        if (/CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED|CHAT_SEND_\w*FORBIDDEN|CHAT_RESTRICTED|USER_BANNED_IN_CHANNEL|TOPIC_CLOSED|CHAT_GUEST_SEND_FORBIDDEN/.test(s)) { return tx("你在那里没有发这种东西的权限"); }
+        if (/MESSAGE_ID_INVALID|MESSAGE_IDS_EMPTY/.test(s)) { return tx("这条消息不在了"); }
+        if (noAccess(e)) { return tx("那个群 / 频道进不去了"); }
+        return "";
+    }
+
     /* 网页链接（见 web.js）：最近的 limit 条带链接的消息里，认识的站、或者直接是 .m3u8 / .mp4 的。带视频的消息（说明文字里
      * 常有频道链接）不算，那条已经在视频里了。新的在前。 */
     async function links(sourceId, limit) {
@@ -467,7 +514,7 @@ var TG = (function () {
             msg: m,
             doc: d,
             asFile: d.type === "document",          // 当文件发的（没有时长、宽高，播放时才知道）
-            chatTitle: (m.chat && (m.chat.title || m.chat.displayName)) || "",
+            chatTitle: chatName(m.chat),
             title: title(m),
             fileName: d.fileName || "",
             caption: m.text || "",
@@ -510,7 +557,7 @@ var TG = (function () {
             msg: m,
             doc: d,
             asFile: false,
-            chatTitle: (m.chat && (m.chat.title || m.chat.displayName)) || "",
+            chatTitle: chatName(m.chat),
             title: (d.title || "").trim() || fn.replace(/\.[a-z0-9]{2,4}$/i, "").replace(/_/g, " ").trim() || tx("音乐"),
             performer: (d.performer || "").trim(),
             fileName: fn,
@@ -704,6 +751,7 @@ var TG = (function () {
     return {
         init: init, me: me, login: login, logout: logout, sources: sources, videos: videos, links: links, videoCount: videoCount, thumb: thumb, cover: cover, source: source,
         search: search, subtitlesFor: subtitlesFor, download: download, byRefs: byRefs,
+        targets: targets, forward: forward, forwardWhy: forwardWhy, protectedMsg: protectedMsg,
         describe: describe,
         mode: function () { return mode; },
         primaryDc: function () { return client.getPrimaryDcId(); },

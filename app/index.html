@@ -36,7 +36,7 @@
     <div id="ov-row"><span id="ov-time"></span><span id="ov-keys" data-i18n>确认 暂停 · 长按确认 速度 / 音轨 / 字幕 · ←→ ↑↓ 快进快退（按住越来越快）· 返回 回列表</span></div>
   </div>
   <div id="perr"></div>
-  <!-- 长按确认键：播放速度、音轨、字幕、字幕时间、清晰度、下一集 -->
+  <!-- 长按确认键：播放速度、音轨、字幕、字幕时间、清晰度、下一集、转发 -->
   <div id="menu"><div id="menu-wrap"><div id="menu-list"></div></div><div id="menu-foot" data-i18n>↑↓ 选 · 确认 · ←→ 调速度、字幕时间 · 返回 关掉</div></div>
   <!-- 放完了、有下一集 -->
   <div id="upnext"><div class="h" data-i18n>接着放下一集</div><div class="t" id="upnext-t"></div><div class="k" id="upnext-k"></div></div>
@@ -120,6 +120,16 @@
   </div>
   <!-- 报问题：开好的 GitHub issue，电视编号和版本填在里面（app.js 的 reportQr） -->
   <div id="opts-report"><div id="opts-qr"></div><div class="t" data-i18n>遇到问题？用手机扫这个码到 GitHub 留个 issue，这台电视的编号和版本已经填好，开发者会尽快想办法解决。</div></div>
+</div>
+
+<!-- 转发（app.js 的 openFwd，issue #8）：网格上的卡片、正在放的片子按红键，转到收藏夹或一个群 / 频道 -->
+<div id="fwd">
+  <div class="box">
+    <div class="h" data-i18n>转发到</div>
+    <div class="sub" id="fwd-what"></div>
+    <div id="fwd-wrap"><div id="fwd-list"></div></div>
+    <div class="foot" data-i18n>↑↓ 选 · 确认 转发 · 返回 取消</div>
+  </div>
 </div>
 
 <!-- 搜索 -->

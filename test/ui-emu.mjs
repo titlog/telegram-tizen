@@ -61,6 +61,8 @@ addExtra('ts/h264_aac.ts', { title: 'TS 测试', fileName: 'h264_aac.ts', durati
 /* 网慢（ONLY=slow）：一部按 150KB/s 给（片子本身约 330KB/s，会一直卡），带一档小得多的备选；一部一个字节都不给 */
 addExtra('a_h264_fast.mp4', { title: '网慢 测试', fileName: 'slow.mp4', duration: 60, width: 1280, height: 720, rate: 150000, alts: altOf('ui/ep2.mp4', 640, 360) });
 addExtra('a_h264_fast.mp4', { title: '没数据 测试', fileName: 'nodata.mp4', duration: 60, width: 1280, height: 720, rate: -1 });
+/* 来源开了内容保护的（ONLY=fwd）：按红键直接说不许转，不弹列表 */
+addExtra('ui/ep1.mp4', { title: '不许转发 测试', fileName: 'protected.mp4', duration: 12, msg: { id: 199, chat: { id: 9 }, raw: { noforwards: true } } });
 /* 放不了的：字幕文件冒充的 MP4（ONLY=report） */
 addExtra('ui/ext_gbk.srt', { title: '坏文件 Broken', fileName: 'broken.mp4', duration: 60 });
 for (const f of fs.existsSync(`${ROOT}test/media/mkv`) ? fs.readdirSync(`${ROOT}test/media/mkv`).filter(f => /\.(mkv|webm)$/.test(f)).sort() : []) {
@@ -183,6 +185,21 @@ var TG = (function () {
       return { items: items, missing: missing };
     },
     download: async function (doc) { return new Uint8Array(await (await fetch(doc.path)).arrayBuffer()); },
+    /* 转发（ONLY=fwd）：能转到的 = 收藏夹 + 几个群 / 频道，片子所在的那个不列（和真的 targets 一样）；转过的记在 window.__fwd。
+     * 转到「空的群」（id 3）Telegram 拒（没有发视频的权限）；forwardWhy 照抄 tg.js 认得的那几种 */
+    targets: async function (it) { await new Promise(function (r) { setTimeout(r, 300); });
+      var out = [{ id: "me", title: I18n.t("收藏夹"), kind: "self" }, { id: 1, title: "视频分享群", kind: "group" }, { id: 2, title: "一个名字特别长的频道名字特别长的频道", kind: "channel" },
+        { id: 3, title: "空的群", kind: "group" }].concat(Array.from({ length: 12 }, function (_, i) { return { id: 50 + i, title: "第 " + (i + 1) + " 个群", kind: "group" }; }))
+        .filter(function (x) { return x.id !== it.msg.chat.id; });
+      out.seen = 40; return out; },
+    forward: async function (it, to) { await new Promise(function (r) { setTimeout(r, 300); });
+      if (to === 3) { throw new Error("Telegram API error 403: CHAT_SEND_VIDEOS_FORBIDDEN"); }
+      (window.__fwd = window.__fwd || []).push({ key: it.key, to: to }); return { id: 900 + window.__fwd.length, chat: { id: to } }; },
+    forwardWhy: function (e) { var s = String(e && e.message);
+      if (/CHAT_FORWARDS_RESTRICTED/.test(s)) { return I18n.t("这个群 / 频道不许转发里面的东西"); }
+      if (/CHAT_WRITE_FORBIDDEN|CHAT_ADMIN_REQUIRED|CHAT_SEND_\\w*FORBIDDEN/.test(s)) { return I18n.t("你在那里没有发这种东西的权限"); }
+      return ""; },
+    protectedMsg: function (it) { return !!(it && it.msg && it.msg.raw && it.msg.raw.noforwards); },
     describe: function (x) { return x; }
   };
 })();`;
@@ -632,6 +649,73 @@ if (!process.env.ONLY || process.env.ONLY === 'speed') {
   const r = await ring();
   ok(/播放速度 1x → 1\.25x/.test(r) && /播放速度 1\.25x → 1\.5x/.test(r), '日志有调速度那一行：' + (r.split('\n').filter(l => /播放速度/.test(l)).slice(0, 4).map(l => l.replace(/^.* app: /, '')).join(' / ')));
   await key(10009); await sleep(800);
+}
+
+/* ---------- 转发（ONLY=fwd，issue #8）：红键弹列表、返回取消、确认转过去（按住确认的自动重复不落到网格上）、光标记着上次的、
+ * Telegram 拒了说原因、放片子时按、长按菜单里那一行、内容保护的不弹列表 ---------- */
+if (!process.env.ONLY || process.env.ONLY === 'fwd') {
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  /* 「> 视频分享群 [群]」：光标、名字、右边灰字写的种类 */
+  const fwdRows = () => page.evaluate(() => [...document.querySelectorAll('#fwd .ai')].map(e => { const k = e.querySelector('.k').textContent;
+    return (e.classList.contains('focus') ? '> ' : e.classList.contains('dis') ? '- ' : '  ') + e.textContent.slice(k.length) + (k ? ' [' + k + ']' : ''); }));
+  const fwdOn = () => page.evaluate(() => document.getElementById('fwd').classList.contains('on'));
+  const sent = () => page.evaluate(() => (window.__fwd || []).slice());
+  const scr = () => page.evaluate(() => window.__app.screen());
+  const fwdGoto = async (re) => { const rs = await fwdRows(), i = rs.findIndex(r => re.test(r)), c = rs.findIndex(r => r.startsWith('> ')); if (i !== c) await key(i > c ? 40 : 38, Math.abs(i - c)); };
+  const waitToast = async (re, ms = 3000) => { const t0 = Date.now(); let t = ''; while (Date.now() - t0 < ms) { t = await txt('#toast') || ''; if (re.test(t) && await page.evaluate(() => document.getElementById('toast').style.display === 'block')) return t; await sleep(100); } return '（没等到）' + t; };
+  /* 回到第一个来源（「Test」，片子在频道 2 里），焦点在第一张卡片 */
+  await key(37, 4); await key(38, 15);
+  for (let i = 0; i < 10 && !/^Test/.test(await txt('#rail-list .src.focus') || ''); i++) await key(40);
+  await key(13); await sleep(1500);
+  await key(403); await sleep(150);
+  const loading = await fwdRows();
+  await sleep(600);
+  const rows = await fwdRows();
+  ok(/正在读取|Loading/.test(loading.join()) && /^> (收藏夹|Saved Messages)$/.test(rows[0]) && rows.some(r => /视频分享群/.test(r)) && !rows.some(r => /特别长的频道/.test(r)) && / \[(群|group)\]$/.test(rows[1]),
+     '红键：先写正在读取，再列出来，收藏夹在最上、光标在它上面，片子所在的频道不列：' + rows.slice(0, 4).join(' | '));
+  await shot('62-fwd-list');
+  await key(40, 12); await sleep(200);
+  const scrolled = await page.evaluate(() => { const f = document.querySelector('#fwd .ai.focus').getBoundingClientRect(), w = document.getElementById('fwd-wrap').getBoundingClientRect(); return f.top >= w.top && f.bottom <= w.bottom; });
+  ok(scrolled, '往下翻过一屏，光标那行还在框里');
+  await key(10009); await sleep(300);
+  ok(!await fwdOn() && !(await sent()).length && await scr() === 'home', '返回键关掉，什么都没转');
+  /* 转到视频分享群：按住确认（自动重复）—— 只转一次，松开之后网格上不开始放 */
+  await key(403); await sleep(700);
+  await key(40, 1);
+  await hold(13, 600);
+  const t1 = await waitToast(/已转发到|Forwarded to/);
+  ok((await sent()).length === 1 && (await sent())[0].to === 1 && await scr() === 'home' && !await fwdOn(), `按住确认：转了一次（${JSON.stringify(await sent())}），提示「${t1}」，还在主页`);
+  await shot('63-fwd-done');
+  await key(403); await sleep(700);
+  const again = await fwdRows();
+  ok(/^> 视频分享群 /.test(again.find(r => r.startsWith('> ')) || ''), '再开：光标落在上次转到的视频分享群上');
+  /* 转到空的群：Telegram 拒了 */
+  await fwdGoto(/空的群/);
+  await key(13);
+  const t2 = await waitToast(/没转发成|Couldn't forward/);
+  ok(/没有发这种东西的权限|permission/.test(t2) && (await sent()).length === 1 && await page.evaluate(() => Store.fwdLast()) === 1, `转到空的群：「${t2}」，上次转到的还是视频分享群`);
+  /* 放片子时按红键：列表盖在片子上，片子接着放；返回关掉，回到播放器 */
+  await key(13); await sleep(3000);
+  const tv0 = await vt();
+  await key(403); await sleep(800);
+  await shot('64-fwd-player');
+  const tv1 = await vt();
+  await key(10009); await sleep(300);
+  ok(await scr() === 'player' && !await fwdOn() && tv1 > tv0 + 0.4 && !(await page.evaluate(() => document.getElementById('v').paused)), `放片子时按红键弹列表（片子接着放 ${tv0.toFixed(1)} → ${tv1.toFixed(1)}），返回回到播放器`);
+  await hold(13, 900); await sleep(300);
+  const mrows = await menuRows();
+  await goto(r => /转发到…|Forward to…/.test(r)); await key(13); await sleep(700);
+  ok(/^# (转发|Forward)$/.test(mrows[mrows.length - 2]) && await fwdOn() && !await page.evaluate(() => document.getElementById('menu').classList.contains('on')), '长按确认的菜单最后一行是「转发到…（遥控器红键）」，按确认换成转发列表：' + mrows.slice(-2).join(' | '));
+  await key(10009); await sleep(300);
+  await key(10009); await sleep(800);
+  /* 内容保护：不弹列表，直接说 */
+  await search('不许转发'); await key(403); await sleep(300);
+  const t3 = await waitToast(/不许转发|doesn't allow/);
+  ok(!await fwdOn() && /不许转发|doesn't allow/.test(t3), `内容保护的：不弹列表，提示「${t3}」`);
+  const r = await ring();
+  const lines = r.split('\n').filter(l => /转发/.test(l)).map(l => l.replace(/^.* app: /, ''));
+  ok(lines.some(l => /^转发了一个视频 → 群 /.test(l)) && lines.some(l => /^转发没成/.test(l)) && !/视频分享群|空的群/.test(r), '日志：转发了 / 没成各一行，群名不进日志：' + lines.slice(0, 6).join(' / '));
 }
 
 /* ---------- 出错时提示到 GitHub 报（ONLY=report）：搜索出错、放不了、启动时连不上都带着码；设置页一直挂着码 ---------- */

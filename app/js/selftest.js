@@ -8,11 +8,12 @@
  * 1.1.2 上这里 boot() 停住、二维码不再换（2026-10-23 一台别人的电视：「启动出错 signal is aborted without reason」）。
  *
  * --samples：README「拿什么试」那几部片（见 samplesRun），加上 test/media 里两部声音条目要改写的测试片（先开 RATE=0 LAT=0 node test/serve.mjs）。
+ * --forward：真账号上走一遍转发（issue #8，见 forwardRun）：只转进自己的收藏夹，转完读回来、删掉那条。
  * --wakeupdate：睡了半小时以上醒来、有下好的版本，停在主页就当场重新加载换上（见 wakeRun；要 TG_UPDATE_MANIFEST 指着本机的更新源）。
  * 派发和遥控器一样的 keydown。最后一行 SELFTEST: 结束，全部通过 / N 步失败。⚠️ 测完马上 zsh tools/deploy.sh 装回正常构建。 */
 (function () {
     "use strict";
-    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate"].indexOf(SELFTEST) < 0) { return; }
+    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate", "forward"].indexOf(SELFTEST) < 0) { return; }
 
     var fails = 0, steps = 0;
     function R(s) { Log.report("SELFTEST", s); }
@@ -782,5 +783,85 @@
         }).then(null, function (e) { R("中止：" + e.message); });
     }
 
-    setTimeout(SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
+    /* --forward（2026-12-19，issue #8）：真账号上走一遍转发。电视认哪些彩色键 / Extra（码是多少）、红键注册上没有；
+     * 网格上按红键：先写正在读取、再列出来，收藏夹在最上，片子所在的会话不列；返回取消、什么都没转；
+     * 再开、光标挪到收藏夹按确认（只有光标确实在收藏夹上才按）：转进收藏夹、读回来是同一个文件；收藏夹在来源里（12-20 起）、
+     * 叫「收藏夹」、问得出有视频；然后删掉那条；
+     * 放片子时按红键：列表盖上来、片子接着放，返回回到播放器。上次转到哪（Store.fwdLast）测完放回原样。 */
+    function tap(code) {
+        key(code);
+        var e = document.createEvent("Event");
+        e.initEvent("keyup", true, true);
+        e.keyCode = code;
+        document.dispatchEvent(e);
+    }
+    async function forwardRun() {
+        var lastWas = Store.fwdLast(), A = window.__app, made = null;
+        function fwdUp(ms) { return until(function () { var f = A.fwd(); return f && !f.loading ? f : null; }, ms); }
+        R("开始");
+        try {
+            var home = await until(function () { return A.screen() === "home" && A.item() ? true : null; }, 90000);
+            check("到主页、网格上有东西", !!home, "现在是 " + A.screen());
+            var names = [];
+            try { names = tizen.tvinputdevice.getSupportedKeys().filter(function (k) { return /Color|Extra/.test(k.name); }).map(function (k) { return k.name + "=" + k.code; }); }
+            catch (e) { names = ["问不到：" + e.message]; }
+            var fk = A.fwdKeys();
+            check("红键注册上了", Object.keys(fk).some(function (c) { return fk[c] === "ColorF0Red"; }), "转发键 " + JSON.stringify(fk) + "；电视认的彩色键 / Extra：" + names.join(" "));
+            /* 焦点挪到一个 Telegram 里的、没开内容保护的视频上（网页链接、歌跳过） */
+            var it = A.item();
+            for (var i = 0; i < 12 && !(it && it.msg && it.kind !== "web" && it.kind !== "music" && !TG.protectedMsg(it)); i++) { tap(39); await wait(300); it = A.item(); }
+            if (!(it && it.msg && it.kind !== "web" && it.kind !== "music" && !TG.protectedMsg(it))) { check("网格上找到能转的视频", false, "前 12 个里没有"); return; }
+            tap(403);
+            var t0 = Date.now(), loading = A.fwd(), f = await fwdUp(20000), ms = Date.now() - t0;
+            var self = f && f.rows[0], here = f && f.rows.some(function (r) { return r.id === it.msg.chat.id; });
+            check("红键：先写正在读取，再列出来，收藏夹在最上，片子所在的会话不列", !!(loading && loading.loading && f && self && self.kind === "self" && !here),
+                  f ? ms + "ms，" + f.rows.length + " 个，第一个 " + (self && self.kind) + "，光标在第 " + f.focus + " 个" + (here ? "，片子所在的会话也列了" : "") : "20 秒没列出来");
+            tap(10009); await wait(400);
+            check("返回键关掉，什么都没转", !A.fwd() && !A.fwdDone() && A.screen() === "home", "fwd=" + JSON.stringify(A.fwd()) + " done=" + JSON.stringify(A.fwdDone()));
+            tap(403);
+            f = await fwdUp(20000);
+            if (!f) { check("再开", false, "20 秒没列出来"); return; }
+            for (i = f.focus; i > 0; i--) { tap(38); await wait(150); }
+            f = A.fwd();
+            if (!(f && f.focus === 0 && f.rows[0].kind === "self")) { check("光标挪到收藏夹", false, "光标在 " + (f && f.focus) + "，不按确认"); tap(10009); return; }
+            t0 = Date.now();
+            tap(13);
+            var done = await until(function () { return A.fwdDone(); }, 30000);
+            made = done && done.ok && done.msg;
+            var same = !!(made && made.media && made.media.uniqueFileId === it.fileKey);
+            check("转进收藏夹，转过去的是同一个文件", !!(done && done.ok && done.to === "me" && same),
+                  done ? (done.ok ? (Date.now() - t0) + "ms，收藏夹里的编号 " + (made && made.id) + (same ? "" : "，文件对不上") : "没成：" + done.why) : "30 秒没结果");
+            check("按确认之后还在主页（那一下没落到网格上开始放）", A.screen() === "home" && !A.fwd(), "现在是 " + A.screen());
+            if (made) {
+                var srcs = await TG.sources(40), me = srcs.filter(function (s) { return s.kind === "self"; })[0], n = me ? await TG.videoCount(me.id) : 0;
+                check("收藏夹在来源里，叫「收藏夹」，问得出有视频", !!(me && me.title === I18n.t("收藏夹") && n > 0),
+                      me ? "会话列表第 " + (srcs.indexOf(me) + 1) + " 个，「" + me.title + "」，" + n + " 个视频" : "会话列表 " + srcs.length + " 个里没有");
+                await TG.client().deleteMessagesById("me", [made.id]);
+                var back = await TG.client().getMessages("me", [made.id]);
+                check("删掉收藏夹里那条", !back[0], back[0] ? "还在" : "");
+                made = null;
+            }
+            /* 放片子时按红键 */
+            tap(13);
+            var playing = await until(function () { var v = document.getElementById("v"); return A.screen() === "player" && v.currentTime > 1 && !v.paused ? true : null; }, 30000);
+            if (!playing) { check("放起来", false, "30 秒没放起来，现在是 " + A.screen()); return; }
+            var v = document.getElementById("v");
+            tap(403);
+            f = await fwdUp(20000);
+            var a = v.currentTime;
+            await wait(2000);
+            var b = v.currentTime;
+            check("放片子时按红键：列表出来，片子接着放", !!f && !v.paused && b > a + 1, f ? "两秒里播放头 " + a.toFixed(1) + " → " + b.toFixed(1) : "20 秒没列出来");
+            tap(10009); await wait(400);
+            check("返回键关掉列表，回到播放器", !A.fwd() && A.screen() === "player", "现在是 " + A.screen());
+            tap(10009); await wait(800);
+        } catch (e) { check("没出异常", false, e && (e.message || e)); }
+        finally {
+            if (made) { try { await TG.client().deleteMessagesById("me", [made.id]); R("出了异常，收藏夹里那条删了"); } catch (e) { R("⚠️ 收藏夹里那条（编号 " + made.id + "）没删掉：" + (e && e.message)); } }
+            Store.setFwdLast(lastWas);
+            R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
+        }
+    }
+
+    setTimeout(SELFTEST === "forward" ? forwardRun : SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
 })();

@@ -13,6 +13,7 @@
 #                                  还有 test/media 里两部声音条目要改写的测试片（QuickTime 的 wave、Opus 声道数），先开 RATE=0 LAT=0 node test/serve.mjs
 #   zsh tools/deploy.sh --music    电视怎么放音频文件（MP3 / M4A / FLAC / Opus / WAV，blob 和 http 两种放法）；先开 RATE=0 LAT=0 node test/serve.mjs
 #   TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   醒来时换上下好的版本：到主页查到测试版本，切到后台一分多钟再切回来，应当重新加载
+#   zsh tools/deploy.sh --forward  转发（issue #8）在真账号上走一遍：红键列表、返回取消、转进收藏夹再删掉、放片子时按（js/selftest.js，1 分钟）
 #   zsh tools/deploy.sh --legacy   在这台（有 BigInt 的）电视上强制用老电视那份 mtcute（tg.legacy.js），连 Telegram、取片子、下载放几秒；测完自己换回
 #   TG_UPDATE_MANIFEST=http://<这台电脑>:<端口>/manifest.json zsh tools/deploy.sh   在电视上测自动更新（只有开发构建认它）
 set -e
@@ -27,6 +28,7 @@ for a in "$@"; do
     --music) SELFTEST="music" ;;
     --legacy) SELFTEST="legacy" ;;
     --wakeupdate) SELFTEST="wakeupdate" ;;
+    --forward) SELFTEST="forward" ;;
   esac
 done
 

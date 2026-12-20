@@ -27,6 +27,12 @@
             tizen.tvinputdevice.registerKey(k);
         });
     } catch (e) {}
+    /* 转发键（issue #8，2026-12-19）：红键，和新遥控器上那颗四个彩色点的键（报告人说它是 Extra）。键码问电视要（Extra 不是每代电视都有）；
+     * 桌面上没有 tizen，红键就是 403 */
+    var FWD_KEYS = { 403: "ColorF0Red" };
+    ["ColorF0Red", "Extra"].forEach(function (name) {
+        try { tizen.tvinputdevice.registerKey(name); FWD_KEYS[tizen.tvinputdevice.getKey(name).code] = name; } catch (e) {}
+    });
 
     /* ---------- 小工具 ---------- */
 
@@ -190,9 +196,10 @@
             setTimeout(function () { location.reload(); }, 2000);
             return true;
         });
-        /* 不要收藏夹（用户 2026-10-01：习惯用自己建的一个群）。上次的来源直接开；第一次用就等探测到第一个有视频的。 */
+        /* 上次的来源直接开；第一次用就等探测到第一个有视频的。上次是收藏夹的，名字按现在的界面语言写（换语言会重新加载，存着的是换之前的） */
         var last = Store.lastSource();
         if (last && last.id === "me") { last = null; }
+        if (last && last.kind === "self") { last.title = T("收藏夹"); }
         if (last) {
             S.sources = [last];
             renderRail();
@@ -310,7 +317,7 @@
           (before && before !== after ? "，列表变了" : ""));
         if (openFirst && !S.src) {
             $("src-sub").textContent = "";
-            $("empty").innerHTML = T("还没有哪个群里有视频。<br>在手机上把想看的片子转发到一个群（比如自己建的），回到电视上按确认刷新。");
+            $("empty").innerHTML = T("收藏夹和群、频道里都还没有视频。<br>在手机上把想看的片子转发到收藏夹（或者一个群），回到电视上按确认刷新。");
         }
     }
 
@@ -1558,7 +1565,7 @@
     /* 网络通了、还停在主页、观众没开始用（grace 毫秒以内按的键不算：退出播放那一下网是通的，一两秒就换）才重新加载；不然欠到下次退出播放 */
     function takeUpdate(why, grace) {
         try {
-            Update.applyWhenOnline(why, { grace: grace || 0, ok: function () { return S.screen === "home" && !homeKeepsList(); },
+            Update.applyWhenOnline(why, { grace: grace || 0, ok: function () { return S.screen === "home" && !homeKeepsList() && !S.fwd; },
                                           gaveUp: function () { owedUpdate = true; } });
         } catch (e) {}
     }
@@ -1966,6 +1973,7 @@
     function musicKey(k) {
         if (k === 10009) { closeMusic(); return; }
         if (k === 413) { stopMusic("停止键"); closeMusic(); return; }
+        if (FWD_KEYS[k]) { openFwd(S.mu.item, "放歌时按 " + FWD_KEYS[k]); return; }
         /* 在卡片上按确认进来的：那一下的自动重复还落在这里，等松开过一次才认（见 enterDown） */
         if (k === 13 && !S.enterArmed) { return; }
         if (k === 13 || k === 10252 || k === 415 || k === 19) {
@@ -2055,6 +2063,10 @@
             rows.push({ h: T("下一集") });
             rows.push({ label: nx.title, act: function () { closeMenu(); playNext(nx); } });
         }
+        if (fwdable(S.playing)) {
+            rows.push({ h: T("转发") });
+            rows.push({ label: T("转发到…（遥控器红键）"), act: fwdFromMenu });
+        }
         return rows;
     }
     function openMenu() {
@@ -2092,6 +2104,86 @@
         if (x.adjust && (k === 37 || k === 39)) { setSubOffset(k === 39 ? 0.5 : -0.5); m.rows = menuRows(); drawMenu(); return; }
         if (x.speed && (k === 37 || k === 39)) { stepRate(k === 39 ? 1 : -1); m.rows = menuRows(); drawMenu(); return; }
         if (k === 13 && x.act) { x.act(); }
+    }
+
+    /* ---------- 转发（issue #8，2026-12-19）---------- */
+
+    /* 网格上的卡片、正在放的片子、正在放的歌按红键（或四色键）：列出收藏夹和能发的群 / 频道（tg.js 的 targets），选一个按确认就转过去。
+     * 光标落在上次转到的那个上。转发在后台做，列表先关掉，提示条说结果。 */
+    S.fwd = null;
+    function fwdable(it) { return !!(it && it.msg && it.msg.chat && it.kind !== "web"); }
+    function fwdWhat(it) { return it.kind === "music" ? "歌" : it.asFile ? "文件" : "视频"; }
+    function openFwd(it, how) {
+        if (!fwdable(it)) { toast(T("网页里的片子转发不了")); return; }
+        if (TG.protectedMsg(it)) { R("转发（" + how + "）：这条消息不许转（来源开了内容保护）"); toast(T("这个群 / 频道不许转发里面的东西"), 4000); return; }
+        var f = S.fwd = { item: it, rows: [{ label: T("正在读取你的群和频道…"), dis: true }], focus: 0, loading: true }, t0 = performance.now();
+        $("fwd-what").textContent = it.title;
+        drawFwd();
+        $("toast").style.display = "none";
+        /* 放片子时按的：列表是半透明的，播放器的浮层（片名、进度、按键说明）透上来乱 */
+        if (S.screen === "player") { clearTimeout(S.ovTimer); ovShow(false); }
+        $("fwd").classList.add("on");
+        TG.targets(it).then(function (list) {
+            if (S.fwd !== f) { return; }
+            var last = Store.fwdLast();
+            f.loading = false;
+            f.rows = list.map(function (x) { return { id: x.id, kind: x.kind, label: x.kind === "self" ? T("收藏夹") : x.title }; });
+            if (!f.rows.length) { f.rows = [{ label: T("没有能转到的群或频道"), dis: true }]; }
+            f.focus = Math.max(0, f.rows.findIndex(function (r) { return r.id === last; }));
+            R("转发（" + how + "，" + fwdWhat(it) + "）：能转到 " + list.length + " 个（看了最近 " + list.seen + " 个会话）" + Math.round(performance.now() - t0) + "ms" +
+              (last && f.focus ? "，光标在上次转到的那个上" : ""));
+            drawFwd();
+        }, function (e) {
+            if (S.fwd !== f) { return; }
+            f.loading = false;
+            f.rows = [{ label: T("读不出你的群和频道：{0}", errStr(e)), dis: true }];
+            R("转发（" + how + "）：读不出能转到哪：" + errStr(e));
+            drawFwd();
+        });
+    }
+    function fwdFromMenu() { closeMenu(); openFwd(S.playing, "长按确认的菜单"); }
+    function closeFwd() { S.fwd = null; $("fwd").classList.remove("on"); }
+    var FWD_ROWS = 8;       // 一屏几行（#fwd-wrap 的高度 / 每行 84px）
+    function drawFwd() {
+        var f = S.fwd, top = Math.max(0, Math.min(f.focus - 3, f.rows.length - FWD_ROWS));
+        $("fwd-list").innerHTML = f.rows.map(function (r, i) {
+            var k = r.kind === "channel" ? T("频道") : r.kind === "group" ? T("群") : "";
+            return "<div class='ai" + (r.dis ? " dis" : "") + (i === f.focus && !r.dis ? " focus" : "") + "'><span class='k'>" + esc(k) + "</span>" + esc(r.label) + "</div>";
+        }).join("");
+        $("fwd-list").style.transform = "translateY(" + (-top * 84) + "px)";
+    }
+    function fwdKey(k) {
+        var f = S.fwd;
+        if (k === 10009) { R("转发：取消"); closeFwd(); return; }
+        if (k === 38) { f.focus = Math.max(0, f.focus - 1); drawFwd(); return; }
+        if (k === 40) { f.focus = Math.min(f.rows.length - 1, f.focus + 1); drawFwd(); return; }
+        if (k !== 13) { return; }
+        var r = f.rows[f.focus];
+        if (!r || r.dis) { return; }
+        /* 这一下的自动重复和松开不能落到下面的网格（会开始放）/ 播放器（会暂停）里 */
+        S.okSwallow = true;
+        closeFwd();
+        doForward(f.item, r);
+    }
+    function doForward(it, r) {
+        var t0 = performance.now(), to = r.kind === "self" ? "收藏夹" : (r.kind === "channel" ? "频道 " : "群 ") + Diag.priv(r.label);
+        toast(T("正在转发到 {0}…", r.label), 30000);
+        S.fwdDone = null;
+        TG.forward(it, r.id).then(function (m) {
+            var ms = Math.round(performance.now() - t0);
+            Store.setFwdLast(r.id);
+            /* 转进去的那个（比如第一次有视频的收藏夹）下次打开来源栏就出来，不等 20 秒的间隔 */
+            srcAt = 0;
+            R("转发了一个" + fwdWhat(it) + " → " + to + "，" + ms + "ms");
+            toast(T("已转发到 {0}", r.label), 3000);
+            S.fwdDone = { ok: true, to: r.id, msg: m, ms: ms };
+        }, function (e) {
+            var why = TG.forwardWhy(e);
+            R("转发没成（" + fwdWhat(it) + " → " + to + "）：" + errStr(e));
+            if (!why) { Diag.incident("转发没成：" + errStr(e)); }
+            toast(T("没转发成：{0}", why || errStr(e)), 6000);
+            S.fwdDone = { ok: false, why: errStr(e) };
+        });
     }
 
     /* ---------- 下一集 ---------- */
@@ -2281,6 +2373,7 @@
         else if (k === 38) { if (S.focus >= COLS) { S.focus -= COLS; } }
         else if (k === 40) { S.focus = Math.min(n - 1, S.focus + COLS); }
         else if (k === 13) { S.enterArmed = false; play(S.items[S.focus]); return; }
+        else if (FWD_KEYS[k]) { openFwd(S.items[S.focus], "网格上按 " + FWD_KEYS[k]); return; }
         else { return; }
         updateFocus();
     }
@@ -2313,6 +2406,7 @@
     /* 在卡片上按确认开始播放：这一下的自动重复和松开都还落在播放器里，不能算「按住开菜单」。等它松开了才认确认键 */
     S.enterArmed = true;
     document.addEventListener("keyup", function (e) {
+        if (e.keyCode === 13) { S.okSwallow = false; }
         if (e.keyCode === 13 && !enterHold) { S.enterArmed = true; }
         if (e.keyCode !== 13 || !enterHold) { return; }
         var h = enterHold;
@@ -2332,6 +2426,7 @@
             else if (k === 10009 || k === 413) { hideUpnext(); finishPlayback(true); }
             return;
         }
+        if (FWD_KEYS[k]) { if (S.menu) { closeMenu(); } openFwd(S.playing, "播放时按 " + FWD_KEYS[k]); return; }
         if (S.menu) { menuKey(k); return; }
         if (k === 10009 || k === 413) {
             if (S.pending !== null) { clearTimeout(S.pendTimer); S.pending = null; $("seekhint").style.display = "none"; return; }
@@ -2354,6 +2449,9 @@
 
     document.addEventListener("keydown", function (e) {
         var k = e.keyCode;
+        /* 转发列表里按确认之后，那一下的自动重复（见 fwdKey） */
+        if (S.okSwallow) { if (k === 13) { e.preventDefault(); return; } S.okSwallow = false; }
+        if (S.fwd) { fwdKey(k); e.preventDefault(); return; }
         if (S.screen === "password") { return; }
         if (S.screen === "weblogin") { webLoginKey(k); return; }
         if (S.screen === "api") { apiKey(k); return; }
@@ -2389,7 +2487,10 @@
     window.__app = { screen: function () { return S.screen; }, openOpts: openOpts, play: play,      // selftest.js 用
                      seekTo: function (t) { player.seek(t, 0); },
                      music: function () { return { item: S.mu.item, index: music.index(), count: music.list().length, time: music.time(), paused: music.paused() }; },
-                     playMusic: function (list, i) { playMusic(list[i], list); }, stopMusic: function () { stopMusic("自测"); } };
+                     playMusic: function (list, i) { playMusic(list[i], list); }, stopMusic: function () { stopMusic("自测"); },
+                     item: function () { return S.items[S.focus] || null; }, playing: function () { return S.playing; },
+                     fwd: function () { return S.fwd && { loading: !!S.fwd.loading, focus: S.fwd.focus, rows: S.fwd.rows.map(function (r) { return { id: r.id, kind: r.kind, label: r.label, dis: !!r.dis }; }) }; },
+                     fwdDone: function () { return S.fwdDone || null; }, fwdKeys: function () { return FWD_KEYS; } };
 
     /* 出了事：这次开机的更新检查别等那一分钟（update.js 的 soon）。修好它的那版要先到得了打开就出事、马上退出的电视 */
     function hurryUpdate(why) { try { Update.soon(why); } catch (e) {} }

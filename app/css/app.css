@@ -169,6 +169,22 @@ video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; back
 #acct .ai.focus .ck, #lang .ai.focus .ck { color: #fff; }
 #qrnote { color: #f0b429; font-size: 30px; margin-top: 20px; }
 
+/* 转发（issue #8）：和账号页一个样子，列表长了跟着光标滚（app.js 的 drawFwd，一屏 8 行）；放片子时按的，透一点看得见片子还在放 */
+#fwd { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(10, 13, 16, 0.96); display: none; }
+#fwd.on { display: block; }
+#player.on ~ #fwd { background: rgba(10, 13, 16, 0.88); }
+#fwd .box { position: absolute; left: 460px; top: 110px; width: 1000px; }
+#fwd .h { font-size: 56px; margin-bottom: 16px; }
+#fwd .sub { font-size: 28px; color: #8b939b; margin-bottom: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#fwd-wrap { height: 672px; overflow: hidden; }
+#fwd .ai { font-size: 36px; height: 84px; line-height: 84px; padding: 0 30px; border-radius: 10px; color: #d0d4d8;
+           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#fwd .ai .k { float: right; font-size: 26px; color: #6f7780; margin-left: 24px; }
+#fwd .ai.focus { background: #2aabee; color: #fff; }
+#fwd .ai.focus .k { color: #dff1fb; }
+#fwd .ai.dis { color: #8b939b; }
+#fwd .foot { font-size: 24px; color: #6f7780; margin-top: 24px; }
+
 /* 设置：和账号页一个样子，下面两行状态 */
 #opts { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(10, 13, 16, 0.96); display: none; }
 #opts.on { display: block; }
