@@ -192,6 +192,8 @@ I18n.add("pt", {
     "播放速度": "Velocidade de reprodução",
     "正常": "normal",
     "这部片子开 {0} 时电视卡住了，已改回正常速度": "A TV travou com este vídeo a {0}; voltou à velocidade normal",
+    "电视的播放器卡住了": "O player da TV travou",
+    "画面停住了，正在重新打开…": "A imagem parou; abrindo o vídeo de novo…",
     "下一集": "Próximo episódio",
     "转发": "Encaminhar",
     "转发到…（遥控器红键）": "Encaminhar para… (botão vermelho)",

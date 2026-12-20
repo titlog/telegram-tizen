@@ -471,6 +471,27 @@
                       (reopened ? (logs.slice(nl).filter(function (l) { return /原样重开一次/.test(l); })[0] || "").slice(0, 120) : "60 秒没原样重开（" + (midArmed ? "坏数据没进去" : "出错了") + "）") +
                       "，" + tm0.toFixed(1) + " → " + vid().currentTime.toFixed(1) + (incidents.length ? "，出事：" + incidents.join(" / ") : "") + "，" + stateNow());
             }
+            if (ok && expect.stuck) {
+                /* 画面停住、数据都在（issue #10，12-20）：currentTime 换成停在一处、带 0.1 秒以内抖动的值（12-13 HA8P-7FY6 停住时那样）——
+                 * 3 秒记一行、标上，10 秒换新的 MediaSource 原样重开、说一声、接着走、标记收掉；不报错、不当出事 */
+                await wait(3000);
+                var sv = vid(), cd = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime"), ts = cd.get.call(sv), ns = logs.length, tz = Date.now();
+                Object.defineProperty(sv, "currentTime", { configurable: true, get: function () { return ts + Math.random() * 0.1; }, set: function (x) { cd.set.call(sv, x); } });
+                var marked = "";
+                var fresh = await until(function () {
+                    if (!marked && /"stuck"/.test(localStorage.getItem("tg.diag.life") || "")) { marked = ((Date.now() - tz) / 1000).toFixed(1) + " 秒标上"; }
+                    return logs.slice(ns).some(function (l) { return /电视的播放管线卡住了，换一个新的/.test(l); }) ? true : null;
+                }, 20000);
+                delete sv.currentTime;
+                var freshMs = Date.now() - tz, tEl2 = document.getElementById("toast"), said2 = (tEl2 && tEl2.style.display !== "none" && tEl2.textContent) || "";
+                var goS = fresh ? await until(function () { var v = vid(); return v.currentTime > ts + 1 && !v.paused && logs.slice(ns).some(function (l) { return /^到画面 /.test(l); }) ? true : null; }, 30000) : null;
+                if (goS) { await wait(1000); }
+                var lifeS = localStorage.getItem("tg.diag.life") || "";
+                check("画面停住（数据都在）：10 秒换新的播放器原样重开、说一声、接着走、标记收掉", !!goS && /停住|stopped|detuvo|parou/i.test(said2) && !!marked && !/"stuck"/.test(lifeS) &&
+                      document.getElementById("perr").style.display !== "block" && !incidents.length,
+                      (fresh ? (freshMs / 1000).toFixed(1) + " 秒换新的重开" : "20 秒没换新的重开") + "，" + (marked || "没标上") + "，提示「" + said2 + "」，" + ts.toFixed(1) + " → " + vid().currentTime.toFixed(1) +
+                      "，标记" + (/"stuck"/.test(lifeS) ? "还在" : "收掉了") + (incidents.length ? "，出事：" + incidents.join(" / ") : "") + "，" + stateNow());
+            }
             if (ok && expect.speed) { await speedSteps(logged); }
             if (ok && expect.rateKept) {
                 /* 换一部片子：上一部调的速度还在（记在本地、所有片子共用），浮层上写着；再在菜单里调回 1 倍 */
@@ -556,6 +577,8 @@
             await localPlay("ui/noaudio.mp4", "没有声音轨、画面超出这台电视 → 直接说清楚、不当出事", { corrupt: "video", tooBig: true });
             await localPlay("b_h264_moovend.mp4", "出画面之前按两下确认（停在暂停上）→ 算出画面，再按一下走起来", { prepause: true });
             await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测往后跳、放着的时候冻过）", { seeks: 2, midFreeze: true });
+            /* 画面停住、数据都在（issue #10，12-20）：换一个新的 MediaSource 原样重开。上一部用掉了这部片子五分钟一次的原样重开，重新打开一次就清了 */
+            await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测画面停住）", { stuck: true });
             /* 播放速度（issue #7，12-18）：菜单里调、量播放头走多快、跳转重开后还在；换一部片子还是那个速度，再调回 1 倍 */
             try {
                 await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测播放速度）", { speed: true });

@@ -155,12 +155,40 @@ var TG = (function () {
             throw e;
         });
     }
+    /* 「会话没了」的 401 可能只是别的 DC 上的授权（2026-12-20）：12-20 HA8P-7FY6（Tizen 10）的会话被收回、重新扫码之后，主连接答得上
+     * （getMe「对上了」），可取频道封面走的另一个 DC 上存着的还是被收回的那把钥匙，回 SESSION_REVOKED —— 每次都当成会话没了、重新加载，
+     * 5 秒一次，boot.js 以为是 1.3.2 启动不起来、标坏退回了安装包。现在先问主连接：答得上就是别的 DC 的事，删掉主 DC 以外的授权
+     * （notifyLoggedOut 会把存着的「自己」也清掉，紧跟着 getMe 存回来），下次用到时按现在这个人重新导出，这个请求再试一次。
+     * 主连接也答不上（或问不到）才是会话真没了。好几个请求同时碰上只问一次；一分钟里只删一次 */
+    var dcCheck = null, dcDroppedAt = 0;
+    function onlyOtherDc(e) {
+        if (dcCheck) { return dcCheck; }
+        var p = (async function () {
+            try { await timeout(Promise.resolve(client.getMe()), 10000, "问主连接"); }
+            catch (x) { Log.report("tg", "会话没了的错（" + (e && e.message) + "），主连接也答不上（" + (x && x.message) + "）：是会话真没了"); return false; }
+            if (Date.now() - dcDroppedAt < 60000) { return true; }
+            dcDroppedAt = Date.now();
+            try {
+                await client.notifyLoggedOut();
+                await client.getMe();
+                Log.report("tg", "「" + (e && e.message) + "」可主连接答得上：是别的 DC 上的旧授权被收回了，删掉（notifyLoggedOut），下次用到时按现在这个人重新导出");
+            } catch (x) { Log.report("tg", "别的 DC 上的旧授权被收回了，可删的时候出错：" + (x && x.message)); }
+            return true;
+        })();
+        dcCheck = p;
+        p.then(function () { dcCheck = null; }, function () { dcCheck = null; });
+        return p;
+    }
     async function again(fn) {
-        for (var round = 0, clashed = false; ; round++) {
+        for (var round = 0, clashed = false, dcTried = false; ; round++) {
             try { var r = await fn(); fine(); return r; }
             catch (e) {
                 noteErr(e);
                 if (peerClash(e) && !clashed) { clashed = true; await clearPeers(e); continue; }
+                if (onSignedOut && signedOut(e) && await onlyOtherDc(e)) {
+                    if (!dcTried) { dcTried = true; continue; }
+                    throw e;            // 删过、重新导出了还是这样：这一个请求算失败，不重新加载
+                }
                 if (onSignedOut && signedOut(e)) { var f = onSignedOut; onSignedOut = null; f(e); }
                 var wait = floodWait(e);
                 if (wait && wait <= 30 && round < 2) {
@@ -721,6 +749,11 @@ var TG = (function () {
             try { for await (var c of it) { fine(); freshFails = 0; yield c; } }
             catch (e) {
                 noteErr(e);
+                /* 下载那个 DC 上的授权被收回了（见 onlyOtherDc）：删掉、抛出去让播放器重试（重新导出）；主连接也不行就是会话真没了 */
+                if (signedOut(e) && !leaving) {
+                    if (await onlyOtherDc(e)) { throw e; }
+                    if (onSignedOut) { var so = onSignedOut; onSignedOut = null; so(e); }
+                }
                 /* 连接作废：先重连，再抛出去让播放器重试（重试时用的是新的 client） */
                 if (remake && gone(e) && !leaving) { await reconnect(); throw e; }      // 页面正在卸载（换账号、重新加载）就不重连了
                 if (/FILE_REFERENCE|File ref/i.test(String(e && (e.message || e.text)))) {

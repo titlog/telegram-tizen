@@ -258,6 +258,8 @@ var I18n = (function () {
         "播放速度": "Playback speed",
         "正常": "normal",
         "这部片子开 {0} 时电视卡住了，已改回正常速度": "The TV froze playing this video at {0}, so it's back to normal speed",
+        "电视的播放器卡住了": "The TV's video player got stuck",
+        "画面停住了，正在重新打开…": "The picture stopped, reopening the video…",
         "下一集": "Next episode",
         "转发": "Forward",
         "转发到…（遥控器红键）": "Forward to… (red button)",

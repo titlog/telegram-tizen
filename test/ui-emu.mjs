@@ -66,6 +66,9 @@ addExtra('ts/h264_aac.ts', { title: 'TS 测试', fileName: 'h264_aac.ts', durati
 /* 网慢（ONLY=slow）：一部按 150KB/s 给（片子本身约 330KB/s，会一直卡），带一档小得多的备选；一部一个字节都不给 */
 addExtra('a_h264_fast.mp4', { title: '网慢 测试', fileName: 'slow.mp4', duration: 60, width: 1280, height: 720, rate: 150000, alts: altOf('ui/ep2.mp4', 640, 360) });
 addExtra('a_h264_fast.mp4', { title: '没数据 测试', fileName: 'nodata.mp4', duration: 60, width: 1280, height: 720, rate: -1 });
+/* 画面停住（ONLY=stuck）：60 秒的两部，各有各的进度（短的那几部前面几段放过，会从快到结尾的地方接着放） */
+addExtra('a_h264_fast.mp4', { title: '停住 测试', fileName: 'stuck.mp4', duration: 60, width: 1280, height: 720 });
+addExtra('a_h264_fast.mp4', { title: '在忙 测试', fileName: 'busy.mp4', duration: 60, width: 1280, height: 720 });
 /* 来源开了内容保护的（ONLY=fwd）：按红键直接说不许转，不弹列表 */
 addExtra('ui/ep1.mp4', { title: '不许转发 测试', fileName: 'protected.mp4', duration: 12, msg: { id: 199, chat: { id: 9 }, raw: { noforwards: true } } });
 /* 放不了的：字幕文件冒充的 MP4（ONLY=report） */
@@ -677,6 +680,71 @@ if (!process.env.ONLY || process.env.ONLY === 'speed') {
   const r = await ring();
   ok(/播放速度 1x → 1\.25x/.test(r) && /播放速度 1\.25x → 1\.5x/.test(r), '日志有调速度那一行：' + (r.split('\n').filter(l => /播放速度/.test(l)).slice(0, 4).map(l => l.replace(/^.* app: /, '')).join(' / ')));
   await key(10009); await sleep(800);
+}
+
+/* ---------- 画面停住（ONLY=stuck；issue #10）：播放头停在一处（currentTime 换成带一点抖动的定值，像 12-13 HA8P-7FY6 那样）、数据都在 →
+ * 3 秒记一行、标上「画面停住了」，10 秒换一个新的 MediaSource 原样重开、说一声、接着走、标记收掉；SourceBuffer 一直在忙 15 秒也一样；
+ * 五分钟里同一部第二次停住：照常报错，标记收掉 ---------- */
+if (!process.env.ONLY || process.env.ONLY === 'stuck') {
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const life = () => page.evaluate(() => localStorage.getItem('tg.diag.life') || '');
+  const freeze = () => page.evaluate(() => {
+    const v = document.getElementById('v'), d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime'), t0 = d.get.call(v);
+    Object.defineProperty(v, 'currentTime', { configurable: true, get() { return t0 + Math.random() * 0.1; }, set(x) { d.set.call(v, x); } });
+    return t0;
+  });
+  const unfreeze = () => page.evaluate(() => { delete document.getElementById('v').currentTime; });
+  /* updating 是 SourceBuffer.prototype 自己的属性：换掉之前存下原来的，测完放回去（delete 掉就没了） */
+  const busy = () => page.evaluate(() => { window.__upd = Object.getOwnPropertyDescriptor(SourceBuffer.prototype, 'updating');
+    Object.defineProperty(SourceBuffer.prototype, 'updating', { configurable: true, get() { return true; } }); });
+  const unbusy = () => page.evaluate(() => { Object.defineProperty(SourceBuffer.prototype, 'updating', window.__upd); });
+  /* 等日志里出现 re（只看 from 之后的），最多 ms */
+  const waitLog = async (re, from, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const r = (await ring()).split('\n').slice(from); if (r.some(l => re.test(l))) return Date.now() - t0; await sleep(100); } return -1; };
+  const lines = async () => (await ring()).split('\n').length;
+  const moving = async () => { const a = await vt(); await sleep(1500); return (await vt()) - a; };
+
+  await search('停住 测试'); await key(13); await sleep(4000);
+  let from = await lines();
+  const at = await freeze();
+  const noteMs = await waitLog(/播放头停了 [\d.]+ 秒（t=[\d.]+），各轨在这里都还有 \d+ 秒缓冲/, from, 8000);
+  ok(noteMs > 0 && /"stuck":\{"at":\d+,"t":[\d.]+\}/.test(await life()), `停在 ${at.toFixed(1)}（带抖动）：${(noteMs / 1000).toFixed(1)} 秒后记一行、标上「画面停住了」：${await life()}`);
+  const freshMs = await waitLog(/播放头停了 \d+ 秒，各轨在这里都还有 \d+ 秒缓冲.*电视的播放管线卡住了，换一个新的在 [\d.]+s 重开/, from, 15000);
+  await unfreeze();
+  const tst = await txt('#toast');
+  ok(freshMs > 0 && /画面停住了|picture stopped/i.test(tst || ''), `${((noteMs + freshMs) / 1000).toFixed(1)} 秒换新的重开，提示「${tst}」`);
+  await sleep(4000);
+  const r1 = (await ring()).split('\n').slice(from).join('\n');
+  const w1 = await moving();
+  ok(/画面停住了（电视的播放器卡住了）：在 \d+:\d\d 换一个新的播放器原样重开/.test(r1) && /到画面 \d+ms/.test(r1) && w1 > 1 && !/stuck/.test(await life()) && !/卡了 20 秒/.test(r1) && !/放不了/.test(r1),
+     `重开之后接着走（1.5 秒走 ${w1.toFixed(2)} 秒），标记收掉，没有「卡了 20 秒」、没报错：${r1.split('\n').filter(l => /重开|到画面/.test(l)).map(l => l.replace(/^.*?: /, '')).join(' / ')}`);
+  await shot('63-stuck-reopened');
+  await key(10009); await sleep(800);
+
+  /* SourceBuffer 一直在忙：换一部（五分钟一次是按片子算的） */
+  await search('在忙 测试'); await key(13); await sleep(4000);
+  from = await lines();
+  await busy();
+  const busyMs = await waitLog(/SourceBuffer 一直在忙 \d+ 秒.*电视的播放管线卡住了，换一个新的/, from, 25000);
+  await unbusy();
+  await sleep(4500);
+  const r2 = (await ring()).split('\n').slice(from).join('\n');
+  const w2 = await moving();
+  ok(busyMs > 14000 && /到画面 \d+ms/.test(r2) && w2 > 1 && !/stuck/.test(await life()),
+     `SourceBuffer 一直在忙：${(busyMs / 1000).toFixed(1)} 秒换新的重开，之后 1.5 秒走 ${w2.toFixed(2)} 秒，标记收掉`);
+
+  /* 五分钟里第二次：照常报错，标记收掉（报错那份当场传了，下次启动不再传） */
+  from = await lines();
+  await sleep(2000);
+  await freeze();
+  const errMs = await waitLog(/画面停住了，五分钟里已经重开过一次：不再重开，照常报错/, from, 16000);
+  await unfreeze();
+  await sleep(300);
+  const perr = await txt('#perr');
+  ok(errMs > 0 && /电视的播放器卡住了|video player got stuck/.test(perr || '') && !/stuck/.test(await life()), `五分钟里第二次：报错「${perr}」，标记收掉`);
+  await shot('64-stuck-error');
+  await key(10009); await sleep(800);
+  ok(await page.evaluate(() => window.__app.screen()) === 'home', '按返回回到列表');
 }
 
 /* ---------- 转发（ONLY=fwd，issue #8）：红键弹列表、返回取消、确认转过去（按住确认的自动重复不落到网格上）、光标记着上次的、

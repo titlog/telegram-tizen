@@ -1247,6 +1247,15 @@
         else if (phase === "note") { toast(msg, 5000); }
         else if (phase === "ended") { onEnded(); }
         else if (phase === "error") {
+            /* 电视的播放管线卡住了（player.js 的 pipelineStuck，cause "stuck"，issue #10）：数据都在、播放头不走，换一个新的在这里重开。
+             * 五分钟里第二次就照常报错（返回键回列表）：报错那份当场上传，停住的标记收掉、下次启动不再传一遍 */
+            if (cause === "stuck") {
+                if (tryFresh(msg, true)) { toast(T("画面停住了，正在重新打开…"), 4000); return; }
+                R("画面停住了，五分钟里已经重开过一次：不再重开，照常报错");
+                showError(msg, false);
+                try { Diag.stuck(false); } catch (e) {}
+                return;
+            }
             /* 页面冻过之后的解码出错（player.js 的 fatal，cause "stale"）：原样重开一次 */
             if (cause === "stale" && tryFresh(msg)) { return; }
             /* 原样重开过之后又是冻过的出错（2026-12-20）：12-14 474K-EFJK 冻了 22.9 秒出错、原样重开、又冻 11.2 秒出错，接着就走进了「不带声音再开」——
@@ -1261,15 +1270,17 @@
      * 放出来的话这部片子以后一直没声音（noAudio 记在这部片子上）；五次里观众每次都几秒内带声音重放、放出来了。冻过的不归到声音或画面，
      * 带着原来的音轨、原来的清晰度原样重开一次。
      * 2026-12-20：出画面之后也是（12-19 F2EC-2APK 暂停着切到后台 25 秒，回来 PIPELINE_ERROR_INVALID_STATE、屏幕上「放不了」）：在出错的地方重开。
-     * 五分钟里只一次（一部片子放几个小时，中间切出去几次，每次都该救） */
-    function tryFresh(msg) {
+     * 五分钟里只一次（一部片子放几个小时，中间切出去几次，每次都该救）。
+     * 2026-12-20：放着放着画面停住、数据都在（cause "stuck"，issue #10）也走这里（stuck = true） */
+    function tryFresh(msg, stuck) {
         var it = S.playing;
         if (!it || it.kind === "web" || player !== mse || (S.freshAt && Date.now() - S.freshAt < 5 * 60000)) { return false; }
         var at = S.shown ? (video.currentTime || S.startAt || 0) : (S.startAt || 0);
         S.playGen++;          // 出错那次的 open() 后面再 reject，别让它把错误又报出来
         S.freshAt = Date.now();
         S.freshShown = S.shown;
-        R((S.shown ? "放着的时候解码出错（" + msg + "），这之前页面冻过 / 切到过后台：在 " + fmtTime(at) + " 原样重开一次"
+        R(stuck ? "画面停住了（" + msg + "）：在 " + fmtTime(at) + " 换一个新的播放器原样重开" :
+          (S.shown ? "放着的时候解码出错（" + msg + "），这之前页面冻过 / 切到过后台：在 " + fmtTime(at) + " 原样重开一次"
                    : "出画面前解码出错（" + msg + "），这之前页面冻过：不当成声音或画面的问题，原样重开一次"));
         play(it, { reopen: true, startAt: at, fresh: true });
         return true;

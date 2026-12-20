@@ -125,9 +125,12 @@ var Diag = (function () {
      * up：在前台；bg：切到后台 / 待机（之后被系统关掉不算毛病）；out：退出了（pagehide、按返回退出、重新加载）。存那一圈时带上时间。
      * 下次启动看到的还是 up：在前台的时候没了 —— 崩了、被系统关掉，或者遥控器上的键直接关的（Exit 键走不走 pagehide 没验证） */
     var life = "up";
+    /* 放片子时画面停住了（player.js 的 markStuck，2026-12-20，issue #10）：{at, t}，走起来 / 暂停 / 正常退出播放时收掉。和 up / bg / out 分开存 ——
+     * 停住了观众按 Exit、关电视，走不走 pagehide 都还是它。下次启动看到它：当出事上传（那一圈里有停住之前的几行） */
+    var stuck = null;
     function mark(s) {
         if (s) { life = s; }
-        if (enabled()) { put(K_LIFE, JSON.stringify({ s: life, at: now() })); }
+        if (enabled()) { put(K_LIFE, JSON.stringify(stuck ? { s: life, at: now(), stuck: stuck } : { s: life, at: now() })); }
     }
 
     function push(line) {
@@ -329,13 +332,24 @@ var Diag = (function () {
         flush: persist,
         /* app.js 按返回退出之前调：退出不一定走得到 pagehide */
         bye: function () { mark("out"); persist(); },
+        /* player.js：画面停住了（on，t = 停在哪）/ 走起来了。没变就什么都不做（播放器每跳都会调） */
+        stuck: function (on, t) {
+            if (!!on === !!stuck) { return; }
+            stuck = on ? { at: now(), t: Math.round((+t || 0) * 10) / 10 } : null;
+            mark("");
+        },
         /* app.js 的 window.onload 里调：日志通道，再记一行分界，留下来的那一圈看得出哪次启动从哪开始。 */
         init: function (opts) {
             if (opts && opts.report) { report = opts.report; }
             if (enabled()) {
                 var prev = parse(get(K_LIFE));
                 push(stamp() + " diag: —— 新的一次启动 ——");
-                if (prev && prev.s === "up" && prev.at) {
+                if (prev && prev.stuck && prev.stuck.at) {
+                    var why = "上次放片子时画面停住了（" + stamp(new Date(prev.stuck.at)) + "，停在 t=" + prev.stuck.t + "），没走起来应用就没了（" +
+                              (prev.s === "bg" ? "之后切到了后台 / 待机" : prev.s === "out" ? "之后退出了" : "一直在前台") + "）";
+                    report("diag", why);
+                    incident(why);
+                } else if (prev && prev.s === "up" && prev.at) {
                     report("diag", "上次在前台的时候没了（最后记到 " + stamp(new Date(prev.at)) + "，没切到后台、没走退出）：崩了、被系统关掉，或者是遥控器上的键直接关的");
                 }
                 mark("up");

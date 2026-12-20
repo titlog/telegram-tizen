@@ -263,6 +263,60 @@ await t("flush 马上存（冻过之后应用没了，最后几行还在）；�
   assert.ok(!off.has("tg.diag.life") && !off.has("tg.diag.ring"));
 });
 
+/* issue #10：放片子时画面停住、没走起来应用就没了（观众按 Exit、关电视）——下次启动当出事上传，那一圈里有停住之前的几行 */
+await t("画面停住了没走起来就没了：下次启动当出事上传（按 Exit、切到后台、pagehide 都算）", () => {
+  for (const [what, end, tail] of [
+    ["一直在前台（按 Exit 没走 pagehide）", () => {}, "一直在前台"],
+    ["之后切到了后台 / 待机", (tv) => tv.fire("visibilitychange", true), "之后切到了后台 / 待机"],
+    ["之后 pagehide", (tv) => tv.fire("pagehide"), "之后退出了"],
+  ]) {
+    const storage = new Map();
+    const a = television({ storage });
+    a.Diag.record("player", "播放头停了 3.0 秒（t=1210.40），各轨在这里都还有 58 秒缓冲");
+    a.Diag.stuck(true, 1210.43);
+    a.Diag.flush();
+    end(a);
+    const b = television({ storage, start: Date.UTC(2026, 9, 21, 4, 9) });
+    const ring = b.Diag._test.ring();
+    assert.ok(ring.some((l) => new RegExp("diag: 上次放片子时画面停住了（10-21 \\d\\d:00:00，停在 t=1210.4），没走起来应用就没了（" + tail + "）").test(l)), what + "：" + ring.slice(-3).join(" / "));
+    assert.ok(!ring.some((l) => /上次在前台的时候没了/.test(l)), what + "：不再另记一行「上次在前台」");
+    b.advance(b.Diag._test.SETTLE);
+    assert.equal(b.sent.length, 1, what + "：传了一份");
+    const body = JSON.parse(b.sent[0].body);
+    assert.match(body.reason, /上次放片子时画面停住了/);
+    assert.ok(body.lines.some((l) => /播放头停了 3\.0 秒/.test(l)), what + "：那一份里有停住之前那行");
+    /* 这次启动标记已经收掉：再开一次不再传 */
+    b.Diag.bye();
+    const c = television({ storage });
+    c.advance(c.Diag._test.SETTLE);
+    assert.equal(c.sent.length, 0, what + "：只传一次");
+  }
+});
+
+await t("画面停住之后又走起来了、正常退出播放的不传；标记不重复写", () => {
+  const storage = new Map();
+  const a = television({ storage });
+  a.Diag.stuck(true, 30);
+  const first = storage.get("tg.diag.life");
+  a.advance(1000);
+  a.Diag.stuck(true, 31);
+  assert.equal(storage.get("tg.diag.life"), first, "已经标着：不再写");
+  a.Diag.stuck(false);
+  assert.doesNotMatch(storage.get("tg.diag.life"), /stuck/);
+  a.Diag.stuck(false);
+  /* 走起来了之后应用没了（崩了）：照旧只是「上次在前台的时候没了」那一行，不传 */
+  a.advance(20000);
+  const b = television({ storage });
+  b.advance(b.Diag._test.SETTLE);
+  assert.equal(b.sent.length, 0);
+  assert.ok(b.Diag._test.ring().some((l) => /上次在前台的时候没了/.test(l)));
+  /* 诊断日志关着：不存标记 */
+  const off = new Map([["tg.diag.off", "1"]]);
+  const d = television({ storage: off });
+  d.Diag.stuck(true, 5);
+  assert.ok(!off.has("tg.diag.life"));
+});
+
 /* ---------------- 什么时候传 ---------------- */
 
 await t("出事后等 8 秒再传，期间的几件事合成一份；信封里是 telegram-tizen", () => {

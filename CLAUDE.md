@@ -54,6 +54,7 @@ test/check-subs.mjs subs.js 校验（编码、格式、tx3g、MKV 块；PGS 和 
 test/i18n.mjs     界面每句话都有英文、占位符对得上；app.js 里往屏幕上写的地方没有漏套 T
 test/peer-clash.mjs  会话库里存着的人和新来的撞了（唯一索引）：真的 mtcute IdbStorage + 真的 tg.js，清缓存、会话不丢
 test/recover-dc.mjs  下载停了的第 2 步：文件在主 DC 上不调 recreateDc（拆主连接重建不成整个客户端就坏了），别的 DC 照调（deploy / release 卡着）
+test/other-dc.mjs  会话没了的 401 只是别的 DC 上的授权：主连接答得上就删别的 DC 的授权、再试，不重新加载（tg.js 的 onlyOtherDc）
 test/head-kick.mjs  读头的请求踢得动（player.js 的 readRange：从拿到的地方接着要、dead 就抛；deploy / release 卡着）
 test/apikey.mjs   API ID 从哪来、填写页：没带 / 带的被拒 / 打乱过的 / 能用，键盘真敲进输入框（假 Telegram 层，截图 logs/api-*.png）
 test/run.mjs      播放引擎桌面测试（Playwright + test/serve.mjs 限速模拟电视；造出来的情况见 test/player.html 头：断流、暂停、读头断流、冻住、坏数据；PAGE= 换测试页）
@@ -82,6 +83,7 @@ node test/i18n.mjs                               # 改了界面上的字之后
 node test/compat.mjs                             # 改 build/src/compat.js 之后（deploy 也跑）
 node test/peer-clash.mjs                         # 改 tg.js 的 again / login、mtcute 版本之后
 node test/recover-dc.mjs                         # 改 tg.js 数据源的 recover、mtcute 版本之后（deploy / release 卡着）
+node test/other-dc.mjs                           # 改 tg.js 的 again / guard 碰上会话没了的处理之后
 node test/head-kick.mjs                          # 改 player.js 的 readRange 之后：读头的请求踢得动（deploy / release 卡着）
 node test/stream-cancel.mjs                      # 改 tg.js 的下载取消（cut / hold）、onBroken（含主 DC 下载卡死的 soft）之后（deploy / release 卡着）
 node test/deque.mjs                              # mtcute 的请求队列改之前 / 之后对拍（build/fix-deps.mjs；deploy / release 卡着，bundle.sh 查包）
@@ -93,7 +95,7 @@ zsh tools/deploy.sh --samples                    # README「拿什么试」那�
                                                  # 12-13 加的：暂停 25 秒再放不当场重开、读头挂住有看门狗、冻过之后的解码出错先原样重开、画面超出电视说清楚，
                                                  # 12-18 加的：播放速度（菜单里调、量播放头走多快、跳转之后还在、换一部片子记着、调回 1 倍），
                                                  # 12-20 加的：输入采样率 44100 的 Opus 带声音放、moov 在开头视频晚 1 秒、没声音轨的画面超出电视、出画面之前按了暂停、
-                                                 # 往后跳两次不算卡顿、放着的时候冻过之后解码出错原样重开、2 倍时页面冻住改回 1 倍（57 步，约 8 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
+                                                 # 往后跳两次不算卡顿、放着的时候冻过之后解码出错原样重开、2 倍时页面冻住改回 1 倍、画面停住（数据都在）换新的播放器重开（59 步，约 9 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --forward                    # 转发在真账号上走一遍：红键列表、返回取消、转进收藏夹、收藏夹在来源里、再删掉、放片子时按（10 步，1 分钟）
 zsh tools/deploy.sh --legacy                     # 在这台（有 BigInt 的）电视上强制用老电视那份 mtcute：正常那份、老那份各放同一部片子对照
 zsh tools/deploy.sh --music                      # 音乐在电视上走一遍：MP3 → FLAC（软件解）→ M4A，换歌、快进、返回接着放，<audio> 不收的 WAV / .wav 文件 / MP3 / M4A 改用 Web Audio（16 步）；先开 RATE=0 LAT=0 node test/serve.mjs
@@ -101,7 +103,7 @@ TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下�
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1 / &flood=N）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / ?freezefatal= / ?prepause=1 / ?seekjank=（配 LAT=1500）/ n_nomoov.mp4 / p_gap1s.mp4 / o_opus441.mp4，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
 ```
 **自测构建（--diag / --loginexpiry / --samples / --music / --forward / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
@@ -137,7 +139,10 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   自救一步之后 20 秒里出画面的看门狗不放弃（`graceUntil`）；**新的文件引用也马上过期连着 3 次**说清楚、不再试（`refDead`）。
   **不给 mtcute `abortSignal`**（它取消排着的请求会弄坏 `@fuman/utils` 的 Deque，安装包里 `build/fix-deps.mjs` 打包前改掉了），取消在 tg.js 里做（`cut` / `hold`）；
   客户端还是坏了（重建 DC 没成、「Connection destroyed」连着来）就重新加载、回来接着放（`TG.onBroken`）。AAC 的采样率认 ASC 的；48 kHz 以上的 AAC 解不了按电视记下。
-  `fatal` 之后计时器都停（`sess.dead`），读 `buffered` 走 `sbBuffered()`。→ [docs/播放引擎.md](docs/播放引擎.md)
+  `fatal` 之后计时器都停（`sess.dead`），读 `buffered` 走 `sbBuffered()`。
+  **「没走」看离上次走到的地方超过 0.25 秒没有**（`MOVE` / `anchorT`，不比 currentTime 一模一样：停住时它还在一点点变，12-13 HA8P 停了两分半没被认出来）；
+  **数据在、播放头不走 10 秒 / SourceBuffer 一直在忙 15 秒 = 电视的播放管线卡住了**，报 cause `stuck`，app.js 换新的 MediaSource 原样重开（`tryFresh`，五分钟一次，
+  issue #10：TU7000 停在「缓冲中… 0.0 MB/s」、遥控器只剩 Exit 管用）；停了 3 秒先记一行、存日志、标上「画面停住了」。→ [docs/播放引擎.md](docs/播放引擎.md)
 - **电视解不了的音频**：DTS、TrueHD、ALAC，还有**嘴上说认的 FLAC**（MSE、`<audio>` 都不解）。视频里的 FLAC 音轨当放不了；
   音乐里的 FLAC 用 flac.js 软件解成 WAV（`<audio>` 不收的大 WAV 改用 Web Audio 放，`pcmPlayer`；真的 .wav 文件也先读 PCM，12-20）；音乐里的 ALAC 下的时候看 moov 认出来、说清楚、跳下一首。
   **Tizen 10 / 6.0 / 5.5 有的 `<audio>` 连 MP3 / M4A 都不收**（error 4）：改用 `decodeAudioData` 整首解开、Web Audio 放（`bufPlayer`），8 分钟以上不解（内存）。→ [docs/音乐.md](docs/音乐.md)
@@ -157,9 +162,9 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
 - **自动更新**：下次打开生效；**睡了半小时以上醒来、停在主页或退出播放回到主页时，网络通了就重新加载换上**（`Update.onWake` / `applyWhenOnline`，1.2.18；
   1.2.19 起先等网络，40 秒没网或者等的时候观众按了键就这次不换；主页上的搜索结果、播放记录和别的界面不换）。用更新包启动、两秒内出了 js 错误的下次退回安装包；没出错就没了的再给一次，连着两次才标坏（boot.js，只随安装包走）。
   手动上传不到 5 行不传。**分得清崩掉和退出**：`tg.diag.life` 记这次停在前台 / 后台 / 退出，上次停在前台的下次启动记一行「上次在前台的时候没了」；
-  页面冻过之后那一圈马上存（`Diag.flush`，平时 15 秒一次）。mtcute（`build/` 下任何东西）、hls.js 不随更新下发，改了就是换壳、`SHELL` 加一；只换打包目标、补 API 的例外改 `update/shell.json`
+  页面冻过之后那一圈马上存（`Diag.flush`，平时 15 秒一次）。**画面停住了没走起来就没了**（`tg.diag.life` 的 `stuck`，播放器标、走起来收），下次启动当出事上传（issue #10）。mtcute（`build/` 下任何东西）、hls.js 不随更新下发，改了就是换壳、`SHELL` 加一；只换打包目标、补 API 的例外改 `update/shell.json`
   的指纹（1.1.3、1.2.0 都是这样）。→ [docs/自动更新与诊断日志.md](docs/自动更新与诊断日志.md)
-- **多账号**：本地记录用 `Accounts.scope()`，认人看用户编号。会话在别处被结束（401）回扫码页，**先 `notifyLoggedOut` 删掉别的 DC 的授权**（不删的话换人扫码之后
+- **多账号**：本地记录用 `Accounts.scope()`，认人看用户编号。会话在别处被结束（401）回扫码页 —— **先问主连接**：答得上就只是别的 DC 上的旧授权被收回了，删掉、再试，不重新加载（`onlyOtherDc`，12-20 HA8P 5 秒重新加载一次、1.3.2 被标坏）；**getMe 说没了先 `notifyLoggedOut` 删掉别的 DC 的授权**（不删的话换人扫码之后
   下载那几个 DC 还是以前那个人，文件引用次次过期，12-20）；扫码的是另一个人就把这一行改成他；
   进不去的群 / 频道说清楚、不当出事、从来源栏拿掉。**会话库 `peers` 表的号码、用户名是唯一索引**：库里另一个 id 的人占着，新来的人存不进去，
   mtcute 只说「IDB transaction was aborted」（11-26 账号注销后扫码，issue #5 / #6）：清掉 `peers` / `messageRefs` 再来一次（`clearPeers`，`test/peer-clash.mjs`）。→ [docs/多账号.md](docs/多账号.md)
@@ -170,7 +175,8 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   （12-18 TMPJ 第一次真触发，**没救回来**：重新加载之后照样 0 字节）；下载停了的时候是不是 Telegram 在限速（日志「探测：FLOOD_PREMIUM_WAIT_…」/「mtcute：upload.getFile 碰上 Telegram 让等」）；
   换人扫码之后文件引用一直过期是不是别的 DC 的旧授权（日志「DC4 上的授权和主连接…是不是同一个人」）；非 1 倍速时的声音（日志看不出，要听）；
   真遥控器上四色点那颗键（日志「按 Extra」还是「按 ColorF0Red」）；倍速下冻住改回 1 倍之后还崩不崩（issue #9：「页面冻了 N 秒，播放速度是…」之后
-  有没有「上次在前台的时候没了」）；遥控器 Exit 键走不走 `pagehide` / `visibilitychange`（走的话「上次在前台的时候没了」只剩崩掉）。看到这些的日志再划掉。
+  有没有「上次在前台的时候没了」）；遥控器 Exit 键走不走 `pagehide` / `visibilitychange`（走的话「上次在前台的时候没了」只剩崩掉）；画面停住时换新的 MediaSource 救不救得回来、按键回不回来
+  （issue #10：「电视的播放管线卡住了，换一个新的…」之后有没有「重开 到画面」、有没有「上次放片子时画面停住了」的上传）。看到这些的日志再划掉。
   12-20 划掉的：「字节又来了」（重建非主 DC 之后 4–14 秒回来过六次，也有重建了还不回来的）；暂停久了再放不走（1.2.21 以后没再出现，待机一夜接着放也走了）；换音轨重开停在原处。
 
 ## 专题（docs/）

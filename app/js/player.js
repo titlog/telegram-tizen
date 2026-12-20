@@ -1310,13 +1310,52 @@ var Player = (function () {
 
         /* ---------- 监视：卡顿、出画面、空档、回收 ---------- */
 
+        /* 播放头「走了」：离上次走到的地方超过 MOVE 秒才算（2026-12-20，issue #10）。以前比的是 currentTime 一模一样：12-13 HA8P-7FY6（Tizen 10，1.2.19）
+         * 在 t=2105 停了两分半以上、前面 68 秒缓冲、没暂停，30 秒一行的状态行一直是 t=2105，可一次「卡了」都没记、20 秒重开也没来 ——
+         * 停住的时候 currentTime 还在一点点地变。那位前面一直快进快退，停住的两分半里一下都没按成（日志里没有快进那行）：画面停住时遥控器也跟着不管用，计时器照跑 */
+        var MOVE = 0.25;
+        /* 数据在、播放头不走（2026-12-20，issue #10）：一台 TU7000（Tizen 5.5）正常速度放着，二十分钟上下画面就停在「缓冲中… 127 MB · 0.0 MB/s」
+         * （不是「网络没有数据」：前面攒够了），遥控器只剩 Exit 管用，换手机热点一样。卡住 20 秒在同一个 MediaSource 上清缓冲重开（下面那条）救不回来 ——
+         * 是电视的播放管线卡住了。停了 STUCK_FRESH、各轨在播放头这里都还有 3 秒以上：报 cause「stuck」，app.js 换一个新的 MediaSource 在这里重开
+         * （tryFresh，五分钟一次）。SourceBuffer 一直「在忙」BUSY_FRESH 也一样（清缓冲、塞数据那一步自己完不成了）。停了 STUCK_NOTE 先记一行、存日志、
+         * 在诊断日志里标上「画面停住了」：这样也救不回来、观众按 Exit 关掉的，下次打开自动上传（diag.js 的 stuck） */
+        var STUCK_NOTE = 3000, STUCK_FRESH = 10000, BUSY_FRESH = 15000, SEEK_GRACE = 20000;
+        /* 播放头这里各轨缓冲里还有几秒（取最少的那条；有一条不在缓冲里就是 0） */
+        function haveAt(sess, t) {
+            var least = Infinity;
+            sess.tracks.forEach(function (T) {
+                var b = sbBuffered(T), got = 0;
+                for (var i = 0; b && i < b.length; i++) { if (b.start(i) <= t + 0.3 && b.end(i) > t) { got = b.end(i) - t; break; } }
+                least = Math.min(least, got);
+            });
+            return least === Infinity ? 0 : least;
+        }
+        /* 标上 / 收掉（diag.js 那边没变就什么都不做，每跳调也不费事） */
+        function markStuck(on, t) { try { Diag.stuck(on, t); } catch (e) {} }
+        function pipelineStuck(sess, t, why) {
+            sess.stuckSent = true;
+            R(why + "：电视的播放管线卡住了，换一个新的在 " + t.toFixed(1) + "s 重开" + scene(sess));
+            markStuck(true, t);
+            try { Diag.flush(); } catch (e) {}
+            sess.dead = true;
+            sess.lanes.forEach(stopLane);
+            clearInterval(sess.mon);
+            state("error", tx("电视的播放器卡住了"), false, "stuck");
+        }
+
         function monitor(sess) {
-            var lastT = -1, stuckAt = 0, stuckSeek = false, stalls = 0, longSent = false, lastLine = performance.now(), lastBytes = sess.bytes, lastEvict = 0;
+            var anchorT = -1, anchorAt = performance.now(), stuckAt = 0, stuckSeek = false, stalls = 0, longSent = false, noted = false, have = 0, haveAtMs = 0,
+                lastLine = performance.now(), lastBytes = sess.bytes, lastEvict = 0;
             sess.mon = setInterval(function () {
                 if (S !== sess || sess.dead) { clearInterval(sess.mon); return; }
                 var t = video.currentTime, now = performance.now();
                 var frozen = clockTick(sess, now);
-                if (frozen && stuckAt) { stuckAt = Math.min(now, stuckAt + frozen); }
+                /* 页面冻着的那段不算停住、不算在忙 */
+                if (frozen) {
+                    if (stuckAt) { stuckAt = Math.min(now, stuckAt + frozen); }
+                    anchorAt = Math.min(now, anchorAt + frozen);
+                    sess.tracks.forEach(function (T) { if (T.busyAt) { T.busyAt = Math.min(now, T.busyAt + frozen); } });
+                }
                 /* 播放头要落在目标之后 5 秒内才算：清旧缓冲那几十毫秒里 currentTime 还停在原处（往回跳时它比目标大）。
                  * 还要等播放头真的挪到起点上了（moved）、手上有当前帧：不然旧播放头恰好在关键帧后面几秒，第一跳就算（假的「出画面」） */
                 if (sess.seekAt && sess.moved !== false && !sess.needStart && video.readyState >= 2 && !video.paused && t > sess.seekAt.to + 0.04 &&
@@ -1325,6 +1364,8 @@ var Player = (function () {
                     sess.seekAt = null;
                     sess.leadSkipped = 0;
                     state("playing");
+                    /* 从这一刻重新算「走没走」：等跳转的那段不算卡顿（锚点还在跳过来那一下，播放头离它不到 MOVE 秒） */
+                    anchorT = t; anchorAt = now; stuckAt = 0; stuckSeek = false; longSent = false; noted = false;
                 }
                 /* 保险：播放头前面 3 秒内有缓冲、自己不在缓冲里 → 跳过去。真触发了说明还有空档来源，别当正常。 */
                 if (!video.paused && video.readyState < 3) {
@@ -1340,10 +1381,25 @@ var Player = (function () {
                 /* 暂停着：卡住的起点清掉（2026-12-13）。以前暂停期间整段跳过、stuckAt 原样留着：暂停前那一跳正好「没走」的话，暂停几分钟
                  * 再按接着放，第一跳就同时满足「卡了 20 秒」和「20 秒没字节」（攒够了不下），当场重开、扔掉六七十秒的缓冲 ——
                  * 12-10 7hxy3b23 三次（暂停 150–612 秒）都是「0 秒前按的接着放」，2 秒后那行「（没走）」就是这次重开造成的 */
-                if (video.paused) { stuckAt = 0; stuckSeek = false; longSent = false; }
-                if (!video.paused && !video.ended) {
-                    if (t === lastT) {
-                        if (!stuckAt) { stuckAt = now; stuckSeek = false; }
+                /* playbackRate 0：自测让播放头停一下（selftest.js），和暂停一样 */
+                var held = video.paused || video.playbackRate === 0;
+                if (held) { stuckAt = 0; stuckSeek = false; longSent = false; noted = false; anchorT = t; anchorAt = now; markStuck(false); }
+                /* SourceBuffer 一直在忙（见 BUSY_FRESH）：暂停着的不动它（接着放时还忙着，这里马上就到） */
+                var busyLong = 0;
+                sess.tracks.forEach(function (T) {
+                    var u = false;
+                    try { u = !!(T.sb && T.sb.updating); } catch (e) {}
+                    if (!u) { T.busyAt = 0; } else if (!T.busyAt) { T.busyAt = now; } else { busyLong = Math.max(busyLong, now - T.busyAt); }
+                });
+                if (!held && busyLong > BUSY_FRESH && sess.firstFrameMs && !sess.stuckSent && !sess.endSent) {
+                    pipelineStuck(sess, t, "SourceBuffer 一直在忙 " + Math.round(busyLong / 1000) + " 秒（t=" + t.toFixed(2) + "，readyState " + video.readyState + "，各轨 " + api.debug() +
+                                  "，正在进 " + sess.tracks.map(function (T) { return T.tr.kind + " " + (T.removing ? "删旧缓冲" : T.cur || "?"); }).join(" / ") + "）");
+                    return;
+                }
+                if (!held && !video.ended) {
+                    /* 停住从「照常该走过 MOVE 的那一刻」算（锚点之后 MOVE 秒）：和以前比 currentTime 一模一样时的时长对得上 */
+                    if (Math.abs(t - anchorT) < MOVE && (stuckAt || now - anchorAt > 1000 + MOVE * 1000)) {
+                        if (!stuckAt) { stuckAt = anchorAt + MOVE * 1000; stuckSeek = false; }
                         /* 这段没走的时候在跳转（2026-12-20）：跳完「出画面」那一跳先把 seekAt 清掉，下面那支就把等跳转的这一两秒算成了一次卡顿 ——
                          * 12-13 PJ4N（1.2.20）每次 30 秒快进后面都跟一行「卡了 1.5s」，两次就弹「网速慢，可以换小一档」；1.2.22 的 F2EC 也是。
                          * 跳转当中的不算卡顿、不报 stall */
@@ -1359,6 +1415,21 @@ var Player = (function () {
                             R("结尾停在 " + t.toFixed(2) + "（时长 " + sess.duration.toFixed(2) + "，各轨 " + api.debug() + "），当放完了");
                             state("ended");
                         }
+                        /* 数据在、播放头不走（见 STUCK_FRESH）。跳转刚开始的 SEEK_GRACE 里不算（在等那一帧）；监视是出画面之后才开的 */
+                        if (sess.firstFrameMs && !sess.endSent && !sess.stuckSent && now - stuckAt > STUCK_NOTE && !(sess.seekAt && now - sess.seekAt.t < SEEK_GRACE)) {
+                            if (now - haveAtMs > 500) { haveAtMs = now; have = haveAt(sess, t); }
+                            if (have >= 3 && !noted) {
+                                noted = true;
+                                R("播放头停了 " + ((now - stuckAt) / 1000).toFixed(1) + " 秒（t=" + t.toFixed(2) + "），各轨在这里都还有 " + have.toFixed(0) + " 秒缓冲：readyState " + video.readyState +
+                                  "，各轨 " + api.debug() + (sess.seekAt ? "，" + sess.seekAt.why + "还没出画面" : "") + scene(sess));
+                                markStuck(true, t);
+                                try { Diag.flush(); } catch (e) {}
+                            }
+                            if (have >= 3 && now - stuckAt > STUCK_FRESH) {
+                                pipelineStuck(sess, t, "播放头停了 " + Math.round((now - stuckAt) / 1000) + " 秒，各轨在这里都还有 " + have.toFixed(0) + " 秒缓冲（readyState " + video.readyState + "，各轨 " + api.debug() + "）");
+                                return;
+                            }
+                        }
                         /* 卡住 20 秒、这段时间一个字节都没来 → 从当前位置重开读取。前方已经拼好了很多的（字节停着是因为够了 —— 暂停了好几分钟
                          * 再接着放，Tizen 5.5 上画面不走、等到这里重开才好，原因还没分清）只重开、不算「下不来」；真没字节的走 stalled 升级 */
                         if (now - stuckAt > 20000 && now - sess.lastByteAt > 20000) {
@@ -1372,16 +1443,19 @@ var Player = (function () {
                                 restartAt(sess, t, "重开");
                             } else if (!stalled(sess, t, "卡了 20 秒、字节也停了")) { clearInterval(sess.mon); return; }
                         }
-                    } else if (stuckAt) {
-                        var d = now - stuckAt;
-                        if (d > 1000 && !sess.seekAt && !stuckSeek) { stalls++; R("卡了 " + (d / 1000).toFixed(1) + "s @" + t.toFixed(1) + "（第 " + stalls + " 次）"); state("stall", String(stalls)); }
-                        stuckAt = 0; stuckSeek = false; longSent = false;
-                        /* 跳转 / 重开当中播放头变了，多半是清完旧缓冲挪到起点上那一下，不是走起来了：「在放」等上面出画面那一行报
-                         * （以前这里也报，卡住重开时转圈被收掉、一秒后又出来，2026-12-13 桌面断流测出来的） */
-                        if (!sess.seekAt) { state("playing"); }
+                    } else if (Math.abs(t - anchorT) >= MOVE) {
+                        if (stuckAt) {
+                            var d = now - stuckAt;
+                            if (d > 1000 && !sess.seekAt && !stuckSeek) { stalls++; R("卡了 " + (d / 1000).toFixed(1) + "s @" + t.toFixed(1) + "（第 " + stalls + " 次）"); state("stall", String(stalls)); }
+                            stuckAt = 0; stuckSeek = false; longSent = false;
+                            /* 跳转 / 重开当中播放头变了，多半是清完旧缓冲挪到起点上那一下，不是走起来了：「在放」等上面出画面那一行报
+                             * （以前这里也报，卡住重开时转圈被收掉、一秒后又出来，2026-12-13 桌面断流测出来的） */
+                            if (!sess.seekAt) { state("playing"); }
+                        }
+                        anchorT = t; anchorAt = now; noted = false;
+                        if (!sess.seekAt) { markStuck(false); }
                     }
                 }
-                lastT = t;
                 if (now - lastEvict > 5000) { lastEvict = now; evict(BEHIND); }
                 if (now - lastLine > 30000) {
                     var dt = (now - lastLine) / 1000;
@@ -1402,6 +1476,8 @@ var Player = (function () {
             if (!S) { return; }
             var sess = S;
             S = null;
+            /* 正常退出播放、换片子：画面停住的标记收掉。为卡住换新管线重开的（stuckSent）留着，等新的走起来再收 */
+            if (!sess.stuckSent) { markStuck(false); }
             sess.lanes.forEach(stopLane);
             clearInterval(sess.mon);
             video.onended = null;
