@@ -4,7 +4,12 @@
  *   打上色彩标签）但不写 clap，这里往条目里补一个 40 字节的 clap，再把上面一串盒子的大小改对（moov 在文件尾，样本偏移不用动）。
  *   12-08 巴西一台 Tizen 8 上 hvc1[hvcC,colr,clap] 的 init 段进不去（mp4.js 的 isoVideo 现在去掉 clap）。
  * - test/media/j_aac96k.mp4：AAC-LC 96 kHz，条目里的采样率照那台以色列电视收到的片子写成 30464（96000 截成 16 位；ffmpeg 自己写 0）。
- *   moov 那行的采样率要从 ASC 读（mp4.js 的 ascRate）。 */
+ *   moov 那行的采样率要从 ASC 读（mp4.js 的 ascRate）。
+ * - test/media/o_opus441.mp4、test/media/mkv/o_opus441.mkv（2026-12-20）：H.264 + 双声道 Opus，dOps / OpusHead 里的输入采样率写成 44100
+ *   （ffmpeg 不管源是多少都写 48000，别的封装器照源写）。Chromium 的 MP4 解析器要它和条目里的 48000 一样，不然「Opus AudioSampleEntry
+ *   sample rate mismatches …」整段拒收（12-15 一台 Tizen 9）。mp4.js 的 isoAudio、mkv.js 的 opusEntry 要改成 48000。
+ * - test/media/p_gap1s.mp4（2026-12-20）：moov 在开头，视频比音频晚 1 秒开始（-itsoffset 1，ffmpeg 写一段 1 秒的空编辑）。
+ *   12-19 8YGN-VDFS（Tizen 8）一部这样的片子：视频从 1.001 秒、音频从 0，播放头停在 0、90 秒没画面（player.js 的 cleared）。 */
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -67,4 +72,23 @@ if (at < 0) throw new Error('没有 mp4a');
 const rateAt = at - 4 + 8 + 24;
 c.writeUInt32BE((96000 & 0xffff) * 65536 >>> 0, rateAt);
 fs.writeFileSync(out2, c);
-console.log('写好了 test/media/i_hevc_clap.mov、test/media/j_aac96k.mp4');
+/* 3. Opus 的输入采样率写成 44100：MP4 的 dOps（大端，盒子头 8 字节之后：版本 1、声道 1、预跳 2、采样率 4）、MKV 的 OpusHead（小端，「OpusHead」8 字节
+ *    之后：版本 1、声道 1、预跳 2、采样率 4） */
+const src3 = ['-f', 'lavfi', '-i', 'testsrc=duration=12:size=640x360:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=12:sample_rate=44100',
+              '-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p', '-c:a', 'libopus', '-b:a', '96k', '-ac', '2'];
+const out3 = M + 'o_opus441.mp4', out4 = M + 'mkv/o_opus441.mkv';
+ff([...src3, '-movflags', '+faststart', out3]);
+ff([...src3, out4]);
+const d = fs.readFileSync(out3), dops = d.indexOf('dOps');
+if (dops < 0) throw new Error('没有 dOps');
+d.writeUInt32BE(44100, dops + 8);
+fs.writeFileSync(out3, d);
+const k = fs.readFileSync(out4), head = k.indexOf('OpusHead');
+if (head < 0) throw new Error('没有 OpusHead');
+k.writeUInt32LE(44100, head + 12);
+fs.writeFileSync(out4, k);
+
+/* 4. moov 在开头、视频晚 1 秒 */
+ff(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=13', '-itsoffset', '1', '-f', 'lavfi', '-i', 'testsrc=duration=12:size=640x360:rate=25',
+    '-map', '1:v', '-map', '0:a', '-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', M + 'p_gap1s.mp4']);
+console.log('写好了 test/media/i_hevc_clap.mov、j_aac96k.mp4、o_opus441.mp4、mkv/o_opus441.mkv、p_gap1s.mp4');

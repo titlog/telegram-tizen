@@ -286,7 +286,7 @@
                    duration: 12, date: new Date(), msg: { id: 0, chat: { id: 0 } }, info: { year: "", rating: "", director: "" }, mime: "video/mp4", http: url };
         /* 读头的看门狗要真的去读头：这部的 moov 上一轮存进了缓存（整台电视共用，按 fileKey），就不读了，挂住的成了读媒体的请求，
          * 接手的是出画面的看门狗（12-18 第二轮这样失败过）。换一个这次才有的 fileKey */
-        if (expect.headHang) { it.fileKey += "|" + Date.now(); }
+        if (expect.headHang || expect.prepause) { it.fileKey += "|" + Date.now(); }        // prepause：头要真的去读，出画面晚一点，两下确认才落在出画面之前
         /* expect.headHang（12-13）：头到手之前第一个不从 0 开始的请求（moov 在文件尾那一跳）一直挂着、一个字节不给，直到被踢断 ——
          * 读头的看门狗 20 秒后要「重开读取」，之后放得起来（12-11 两台「跳到 452.5MB 去读」之后 39–101 秒没下文） */
         if (expect.headHang) {
@@ -329,10 +329,39 @@
                 return appendSB.call(this, buf);
             };
         }
+        /* expect.midFreeze（12-20）：出画面 3 秒后，下一段视频数据进去之前主线程堵 6 秒（冒充切到后台 / 页面冻住），这一段换成坏的（只一段）——
+         * 冒充 12-19 F2EC-2APK 切到后台 25 秒回来 PIPELINE_ERROR_INVALID_STATE。要在出错的地方原样重开、接着放，不报错、不当出事 */
+        var midArmed = false;
+        if (expect.midFreeze) {
+            MediaSource.prototype.addSourceBuffer = function (mime) { var sb = addSB.call(this, mime); sb.__kind = /^audio/.test(mime) ? "audio" : "video"; return sb; };
+            SourceBuffer.prototype.appendBuffer = function (buf) {
+                if (midArmed && this.__kind === "video") {
+                    midArmed = false;
+                    var until1 = Date.now() + 6000; while (Date.now() < until1) {}
+                    var j1 = new Uint8Array(Math.max(64, buf.byteLength || 0)); for (var k1 = 3; k1 < j1.length; k1 += 4) { j1[k1] = 4; } return appendSB.call(this, j1);
+                }
+                return appendSB.call(this, buf);
+            };
+        }
         try {
             Store.setProgress(it.fileKey, 0, 12, it.title);
             var t0 = Date.now();
             window.__app.play(it);
+            if (expect.prepause) {
+                /* 出画面之前按两下确认（接着放、暂停），12-19 96BY-Q3Z7（2026-12-20）：停在暂停上、手上有第一帧，要算出画面（日志「到画面 …暂停着」），
+                 * 不能 90 秒后说没出画面；之后再按一下要走起来。电视太快、第二下落在出画面之后的，这一步算没测到（照样过，写明） */
+                await wait(300); press(13); await wait(400); press(13);
+                var shownP = await until(function () { return logged(/^到画面 /) || document.getElementById("perr").style.display === "block" ? true : null; }, 30000);
+                var pausedShown = logged(/^到画面 .*暂停着/), errP = document.getElementById("perr").style.display === "block";
+                await wait(1000);
+                var bp = vid().currentTime, tp = Date.now();
+                press(13);
+                var goP = await until(function () { return vid().currentTime > bp + 0.5 && !vid().paused ? true : null; }, 4000);
+                check(what, !!shownP && !errP && !!goP, (pausedShown ? "暂停着算出画面了" : "第二下落在出画面之后（这次没测到出画面之前暂停）") + "，" + (Date.now() - t0) + "ms，" +
+                      (goP ? "再按一下 " + (Date.now() - tp) + "ms 走起来" : "再按一下 4 秒没走：" + stateNow()) + (errP ? "，错误「" + txt("perr") + "」" : ""));
+                await backHome();
+                return;
+            }
             if (expect.corrupt === "video") {
                 var shown = await until(function () { return document.getElementById("perr").style.display === "block" ? true : null; }, 40000);
                 if (expect.tooBig) {
@@ -397,6 +426,41 @@
                 press(13);
                 var go = await until(function () { return vid().currentTime > b + 0.5 && !vid().paused ? true : null; }, 3000);
                 check("暂停 6 秒再接着放，3 秒内走起来", !!go, go ? (Date.now() - t1) + "ms，" + b.toFixed(1) + " → " + vid().currentTime.toFixed(1) : "没走：" + stateNow() + "，readyState " + vid().readyState);
+            }
+            if (ok && expect.sound) {
+                /* 带声音放、没走「不带声音再开」（o_opus441.mp4：dOps 里输入采样率 44100，12-20 之前 Chromium 的解析器整段拒收）。
+                 * 解码字节数只记、不判：参考机（Tizen 9）上连 AAC 对照片 2 秒也是 +0（12-20 量的），这个数在这台电视上看不出有没有声音 */
+                var a1 = vid().webkitAudioDecodedByteCount; await wait(2000); var a2 = vid().webkitAudioDecodedByteCount;
+                check(what.replace(/放起来.*$/, "") + "：带声音放（没走不带声音那条路）", !logged(/不带声音再开一次/) && !logged(/SourceBuffer error audio/) && !incidents.length,
+                      "2 秒解了 " + (a1 === undefined ? "?（这台不数）" : (a2 - a1) + " 字节") + "，提示「" + txt("toast") + "」" + (incidents.length ? "，出事：" + incidents.join(" / ") : ""));
+            }
+            if (ok && expect.gap) {
+                /* moov 在开头、视频晚 1 秒（p_gap1s.mp4）：跳开头空档、几秒内出画面（12-19 8YGN-VDFS 播放头停在 0、90 秒没画面） */
+                check(what.replace(/放起来.*$/, "") + "：跳过了开头空档", logged(/开头空档 .*跳过去/) >= 1 && Date.now() - t0 < 30000, logs.filter(function (l) { return /开头空档/.test(l); })[0] || "没有「开头空档」那行");
+            }
+            if (ok && expect.seeks) {
+                /* 往后跳两次到没下载到的地方（12-20）：跳完「出画面」那一跳不能把等跳转的时间算成「卡了」（12-13 PJ4N 每次快进后面一行「卡了 1.5s」，两次就提示网速慢） */
+                var st0 = logged(/^卡了 [0-9.]+s @/), lands = [];
+                for (var si = 0; si < expect.seeks; si++) {
+                    var toS = vid().currentTime + 600, ts1 = Date.now();
+                    window.__app.seekTo(toS);
+                    var atS = await until(function () { var v = vid(), t = v.currentTime; return Math.abs(t - toS) < 15 && !v.paused && !v.seeking && v.readyState >= 3 ? t : null; }, 30000);
+                    lands.push(atS ? (Date.now() - ts1) + "ms" : "30 秒没落到");
+                    await wait(2000);
+                }
+                var st1 = logged(/^卡了 [0-9.]+s @/) - st0;
+                check(what.replace(/放起来.*$/, "") + "：往后跳 " + expect.seeks + " 次，跳转的等待不算卡顿", st1 === 0 && lands.every(function (x) { return /ms$/.test(x); }),
+                      "落地 " + lands.join(" / ") + "，跳完记了「卡了」" + st1 + " 次" + (st1 ? "：" + logs.filter(function (l) { return /^卡了 [0-9.]+s @/.test(l); }).slice(-st1).join(" / ") : ""));
+            }
+            if (ok && expect.midFreeze) {
+                await wait(3000);
+                var tm0 = vid().currentTime, nl = logs.length;
+                midArmed = true;
+                var reopened = await until(function () { return logs.slice(nl).some(function (l) { return /原样重开一次/.test(l); }) ? true : null; }, 60000);
+                var goM = reopened ? await until(function () { var v = vid(); return v.currentTime > tm0 && !v.paused && logs.slice(nl).some(function (l) { return /^原样重开「/.test(l); }) && logs.slice(nl).some(function (l) { return /^到画面 /.test(l); }) ? true : null; }, 30000) : null;
+                check("放着的时候冻过之后解码出错 → 在出错的地方原样重开、接着放", !!goM && document.getElementById("perr").style.display !== "block" && !incidents.length,
+                      (reopened ? (logs.slice(nl).filter(function (l) { return /原样重开一次/.test(l); })[0] || "").slice(0, 120) : "60 秒没原样重开（" + (midArmed ? "坏数据没进去" : "出错了") + "）") +
+                      "，" + tm0.toFixed(1) + " → " + vid().currentTime.toFixed(1) + (incidents.length ? "，出事：" + incidents.join(" / ") : "") + "，" + stateNow());
             }
             if (ok && expect.speed) { await speedSteps(logged); }
             if (ok && expect.rateKept) {
@@ -475,6 +539,14 @@
             await localPlay("b_h264_moovend.mp4", "读文件头的请求挂住 → 20 秒后看门狗重开读取、放起来", { headHang: true });
             await localPlay("a_h264_fast.mp4", "冻过之后出画面前解码出错 → 先原样重开一次，再不带声音放起来", { corrupt: "audio", freeze: 7000 });
             await localPlay("a_h264_fast.mp4", "画面超出这台电视（带宽高问说不认）→ 说清楚、不当出事", { corrupt: "video", tooBig: true });
+            /* 12-20 加的（2026-12-13…19 的诊断日志）：dOps 里输入采样率不是 48000 的 Opus、moov 在开头视频晚 1 秒的（生成：node test/gen-extras.mjs）、
+             * 没有声音轨又画面超出电视的（test/media/ui/noaudio.mp4，生成命令见 test/ui-emu.mjs 头）、出画面之前按了暂停、跳转的等待不算卡顿、
+             * 放着的时候冻过之后解码出错 */
+            await localPlay("o_opus441.mp4", "dOps 里输入采样率 44100 的 Opus 放起来", { sound: true });
+            await localPlay("p_gap1s.mp4", "moov 在开头、视频晚 1 秒开始的放起来", { gap: true });
+            await localPlay("ui/noaudio.mp4", "没有声音轨、画面超出这台电视 → 直接说清楚、不当出事", { corrupt: "video", tooBig: true });
+            await localPlay("b_h264_moovend.mp4", "出画面之前按两下确认（停在暂停上）→ 算出画面，再按一下走起来", { prepause: true });
+            await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测往后跳、放着的时候冻过）", { seeks: 2, midFreeze: true });
             /* 播放速度（issue #7，12-18）：菜单里调、量播放头走多快、跳转重开后还在；换一部片子还是那个速度，再调回 1 倍 */
             try {
                 await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测播放速度）", { speed: true });
@@ -557,7 +629,7 @@
      * MP3 → ↓ FLAC（量下载、解码）→ → 快进 → ↓ M4A → ↑↑ 回到 FLAC（解好的留着，应该马上出声）→ 返回列表接着放 */
     async function musicFlow(base) {
         /* t_alac.m4a：ffmpeg -i src.wav -c:a alac t_alac.m4a（2026-10-27，最后一步用） */
-        var files = [["t.mp3", "audio/mpeg", "mp3"], ["../flac/long_16.flac", "audio/flac", "flac"], ["t.m4a", "audio/mp4", "m4a"], ["t_alac.m4a", "audio/mp4", "m4a"]], list = [], srcs = {};
+        var files = [["t.mp3", "audio/mpeg", "mp3"], ["../flac/long_16.flac", "audio/flac", "flac"], ["t.m4a", "audio/mp4", "m4a"], ["t_alac.m4a", "audio/mp4", "m4a"], ["src.wav", "audio/wav", "wav"]], list = [], srcs = {};
         for (var i = 0; i < files.length; i++) {
             var f = files[i], src = await Web.httpSource(base + f[0]);
             srcs["selftest:mu" + i] = src;
@@ -617,6 +689,16 @@
                 var j2 = await until(function () { return m().time > b2 + 8 ? true : null; }, 5000);
                 check("音乐：Web Audio 快进 10 秒", !!j2, b2.toFixed(1) + " → " + m().time.toFixed(1));
             }
+            /* 真的 .wav（2026-12-20，12-18 96BY-Q3Z7：一首 55MB 的 WAV 走 decodeAudioData 解了 60 秒才出声）：<audio> 不收时先读 16 位 PCM，马上放 */
+            var wlogs = [], wrep = Log.report;
+            Log.report = function (k, s2) { wlogs.push(String(s2)); return wrep.apply(Log, arguments); };
+            try {
+                t0 = Date.now();
+                window.__app.playMusic(list, 4);
+                ok = await until(function () { var x = m(); return x.index === 4 && x.time > 1 && !x.paused ? true : null; }, 30000);
+                var how = wlogs.filter(function (l) { return /改用 Web Audio 放起来了/.test(l); }).pop() || "";
+                check("音乐：<audio> 不收的 .wav 文件读 16 位 PCM 放（不走 decodeAudioData）", !!ok && /读 PCM/.test(how), (Date.now() - t0) + "ms，" + (how.replace(/^.*放起来了：/, "") || "没有那行，状态「" + txt("mu-state") + "」"));
+            } finally { Log.report = wrep; }
             /* <audio> 不收 MP3 / M4A（11 月：Tizen 10 上每一首都是 DECODER_ERROR_NOT_SUPPORTED，Tizen 6.0 的 MP3 是 Format error，
              * Tizen 9 放得了）：假装不收，decodeAudioData 整首解开、用 Web Audio 放（music.js 的 bufPlayer）。参考机是 Tizen 9，
              * 这一步量的是「这台电视上 decodeAudioData 解不解得了、要多久」，日志里那行「改用 Web Audio 放起来了」写着 */

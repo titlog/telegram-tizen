@@ -27,6 +27,7 @@ var TG = (function () {
         if (!api) { throw new Error(tx("没有 API ID / Hash")); }
         var r = await TGLib.create(api.id, api.hash, undefined, storage);
         client = r.client;
+        hookLog(client);
         remake = r.reconnect || null;
         mode = r.mode;
         try {
@@ -35,10 +36,35 @@ var TG = (function () {
             if (mode !== "worker") { throw e; }
             mode = "direct（后台线程：" + e.message + "）";
             client = (await TGLib.create(api.id, api.hash, "direct", storage)).client;
+            hookLog(client);
             remake = null;     // 主线程直连没有后台线程，也就没有「连接作废」
             await client.connect();
         }
         return client;
+    }
+
+    /* mtcute 碰上 FLOOD_WAIT / FLOOD_PREMIUM_WAIT 时自己等（下载的请求一声不吭地等，见 player.js 的 flood），只在它自己的日志里说一句
+     * 「upload.getFile resulted in a flood wait, will retry in N seconds」（5 秒以上的）。后台线程把警告转到主线程的 port 上（TelegramWorkerPort.log），
+     * 这里接一下记进诊断日志（2026-12-20）：12-15…19 三台下载停了、主连接好好的，是不是 Telegram 在限速，就靠这行和探测分。
+     * 只拿方法名和秒数（前缀里有用户编号，不要）；同一个方法 20 秒最多记一行。拿不到（包里的名字变了）就算了 */
+    var floodSeen = {};
+    function hookLog(c) {
+        try {
+            var lm = c && c._client && c._client.log;
+            if (lm && lm.mgr) { lm = lm.mgr; }
+            if (!lm || typeof lm.handler !== "function" || lm.__tgHooked) { return; }
+            var prev = lm.handler;
+            lm.__tgHooked = true;
+            lm.handler = function (color, level, tag, fmt, args) {
+                try {
+                    if (/flood wait/i.test(String(fmt))) {
+                        var m = String(args && args[0]), sec = +(args && args[1]) || 0, now = Date.now();
+                        if (now - (floodSeen[m] || 0) > 20000) { floodSeen[m] = now; Log.report("tg", "mtcute：" + m + " 碰上 Telegram 让等 " + sec + " 秒（FLOOD_WAIT / FLOOD_PREMIUM_WAIT），它自己在等"); }
+                    }
+                } catch (e) {}
+                return prev.apply(this, arguments);
+            };
+        } catch (e) {}
     }
 
     /* 后台线程的连接被作废（应用在后台挂了一分钟以上，见 build/src/entry.js）：在同一个线程上重连，再把失败的那次重试一遍 */
@@ -48,6 +74,7 @@ var TG = (function () {
             var t0 = performance.now();
             reconnecting = (async function () {
                 client = remake();
+                hookLog(client);
                 await client.connect();
                 reconnects++;
                 Log.report("tg", "后台线程的连接作废了，重连 " + Math.round(performance.now() - t0) + "ms（第 " + reconnects + " 次）");
@@ -150,7 +177,18 @@ var TG = (function () {
     async function me() {
         /* 没登录过也是这里 null；原因记一行，分得开「还没登录」「会话在别处被结束了」「连不上」 */
         try { return await again(function () { return client.getMe(); }); }
-        catch (e) { Log.report("tg", "getMe 没答上：" + (e && e.message)); return null; }
+        catch (e) {
+            Log.report("tg", "getMe 没答上：" + (e && e.message));
+            /* 这个库里的会话没了、接下来要扫码（2026-12-20）：别的 DC 的授权（下载走的那几组连接）也一起删掉。mtcute 只在主 DC 401 时什么都不动，
+             * 只有 logOut / notifyLoggedOut 才删别的 DC 的钥匙（highlevel/base.js）；扫码登录的要是另一个人，DC4 那把钥匙还是以前那个人的 ——
+             * 12-15 CK3G-NR4R 换人扫码之后，DC4 上的文件拿到新的文件引用也马上 FILE_REFERENCE_EXPIRED（同一个频道里别的文件下得了），
+             * 下了 20 次，最后说「下载停了，检查网络」。后台线程把 notifyLoggedOut 转过去（worker 的 port）；新库没有别的钥匙，删了也没事 */
+            if (signedOut(e)) {
+                try { await client.notifyLoggedOut(); Log.report("tg", "这个库里的会话没了：别的 DC 的授权一起删掉（notifyLoggedOut），扫码之后按扫码的人重新导出"); }
+                catch (x) { Log.report("tg", "这个库里的会话没了，可删别的 DC 的授权没成：" + (x && x.message)); }
+            }
+            return null;
+        }
     }
 
     /* 页面在卸载（扫码页按返回、换账号都是 reload）：mtcute 自己在这时销毁 port，同样是 stopSignal 中止，那不是作废，不重连 */
@@ -674,19 +712,77 @@ var TG = (function () {
         }
         function fileDc() { if (alt) { var r = altRaw(); return r && r.dcId; } return item.doc && item.doc.dcId; }
         /* 文件引用（file reference）过几个小时就失效：列表开着放久了再点播放，下载报 FILE_REFERENCE_EXPIRED。
-         * 重新取一次这条消息拿新的引用，再抛出去 —— 播放器的重试会用新引用重新请求。 */
-        async function* guard(it) {
-            try { for await (var c of it) { fine(); yield c; } }
+         * 重新取一次这条消息拿新的引用，再抛出去 —— 播放器的重试会用新引用重新请求。
+         * fresh：这次请求用的是刚取到的引用（60 秒内）。新引用也马上过期、连着 REF_DEAD 次，就不是「引用旧了」：12-15 CK3G-NR4R（换人扫码之后）
+         * DC4 上的文件次次如此，播放器重试了 20 次，最后说「下载停了，检查网络」（2026-12-20）。第 2 次查一下那个 DC 上的授权是不是现在这个人的
+         * （whoOnDc，不是就删掉重导），第 REF_DEAD 次抛 refDead，播放器说清楚、不再试（原因还没分清，照常当出事传） */
+        var REF_DEAD = 3, freshFails = 0, idChecked = false;
+        async function* guard(it, fresh) {
+            try { for await (var c of it) { fine(); freshFails = 0; yield c; } }
             catch (e) {
                 noteErr(e);
                 /* 连接作废：先重连，再抛出去让播放器重试（重试时用的是新的 client） */
                 if (remake && gone(e) && !leaving) { await reconnect(); throw e; }      // 页面正在卸载（换账号、重新加载）就不重连了
                 if (/FILE_REFERENCE|File ref/i.test(String(e && (e.message || e.text)))) {
+                    if (fresh) {
+                        freshFails++;
+                        if (freshFails === 2 && !idChecked) { idChecked = true; await whoOnDc(); }
+                        if (freshFails >= REF_DEAD) {
+                            Log.report("tg", "拿到新的文件引用也马上 FILE_REFERENCE_EXPIRED，连着 " + freshFails + " 次（文件在 DC" + (fileDc() || "?") + "）：不再试了");
+                            var dead = new Error(tx("Telegram 不让下载这个文件：拿到新的文件引用也马上说过期了（试了 {0} 次）", freshFails));
+                            dead.refDead = true;
+                            throw dead;
+                        }
+                    }
                     /* 新的引用到手了就标上：播放器第一次马上重试，不等 2 秒（player.js 的 startStream） */
                     if (await refetch()) { try { e.freshRef = true; } catch (e2) {} }
                 }
                 throw e;
             }
+        }
+        /* 文件所在的 DC 上的授权是不是现在这个人（别的 DC 的钥匙存在会话库里，换人扫码时以前不删，见 me()）。不是就删掉非主 DC 的授权
+         * （notifyLoggedOut 会把存着的「自己」也清掉，紧跟着 getMe 存回来），下次用到时按现在这个人重新导出 */
+        async function whoOnDc() {
+            var dc = fileDc(), primary = 0;
+            try { primary = await client.getPrimaryDcId(); } catch (e) {}
+            if (!dc || dc === primary || !client.call) { Log.report("tg", "新的文件引用也过期：文件在 DC" + (dc || "?") + "（主连接 DC" + (primary || "?") + "），不查授权"); return; }
+            var self = { _: "users.getUsers", id: [{ _: "inputUserSelf" }] };
+            try {
+                var a = await timeout(Promise.resolve(client.call(self)), 10000, "问主连接是谁");
+                var b = await timeout(Promise.resolve(client.call(self, { dcId: dc })), 10000, "问那个 DC 是谁");
+                var same = !!(a && b && a[0] && b[0] && String(a[0].id) === String(b[0].id));
+                Log.report("tg", "新的文件引用也过期：DC" + dc + " 上的授权和主连接（DC" + primary + "）" + (same ? "是同一个人" : "不是同一个人（会话库里 DC" + dc + " 的钥匙还是以前那个人的）"));
+                if (same) { return; }
+                await client.notifyLoggedOut();
+                await client.getMe();
+                freshFails = 0;
+                Log.report("tg", "删掉了别的 DC 的旧授权（notifyLoggedOut），下次用到 DC" + dc + " 时按现在这个人重新导出");
+            } catch (e) { Log.report("tg", "新的文件引用也过期，查 DC" + dc + " 上是谁没成：" + (e && e.message)); }
+        }
+        /* 下载停了的第 1 步顺带探一下（2026-12-20）：12-15…19 三台（MR7M、7YCY、TMPJ）主连接好好的、重建连接 / 重新加载之后下载还是一个字节都没有，
+         * 分不出是连接卡死、线路不通，还是 Telegram 在限速（不是 Premium 的账号下载太快会被 FLOOD_PREMIUM_WAIT，mtcute 对下载一声不吭地等）。
+         * 直接要 4KB：floodSleepThreshold 0（存着的等待、新来的 FLOOD_WAIT 都当场报出来）、maxRetryCount 0，自己 10 秒计时 ——
+         * 不给 mtcute 的 timeout：超时取消一个还没发出去的请求，老安装包里的 Deque 会坏（见 cut）。回 {text, wait}：wait = Telegram 让等几秒 */
+        var lastStart = 0;
+        async function probe() {
+            var loc = null, dc = 0;
+            if (alt) {
+                var r = altRaw();
+                if (r) { loc = { _: "inputDocumentFileLocation", id: r.id, accessHash: r.accessHash, fileReference: r.fileReference, thumbSize: "" }; dc = r.dcId; }
+            } else if (item.doc) { loc = item.doc.location; if (typeof loc === "function") { loc = loc(); } dc = item.doc.dcId; }
+            if (!loc || !client.call) { return { text: "探测：没有文件位置，没探" }; }
+            var off = lastStart, t0 = Date.now(), where = "（DC" + (dc || "?") + "，从 " + (off / 1048576).toFixed(1) + "MB 要 4KB）", timer = 0, TO = {};
+            var req = Promise.resolve().then(function () {
+                return client.call({ _: "upload.getFile", location: loc, offset: off, limit: 4096 }, { dcId: dc || undefined, kind: "download", floodSleepThreshold: 0, maxRetryCount: 0 });
+            }).then(function (x) { return { ok: x }; }, function (e) { return { err: e }; });
+            var got = await Promise.race([req, new Promise(function (res) { timer = setTimeout(function () { res(TO); }, 10000); })]);
+            clearTimeout(timer);
+            var ms = Date.now() - t0;
+            if (got === TO) { return { text: "探测：10 秒没回" + where }; }
+            if (got.ok) { return { text: "探测：" + ms + "ms 拿到 " + (got.ok.bytes ? got.ok.bytes.length : 0) + " 字节" + (got.ok._ && got.ok._ !== "upload.file" ? "（" + got.ok._ + "）" : "") + where }; }
+            var m = String(got.err && (got.err.message || got.err.text) || got.err), fw = /(FLOOD_PREMIUM_WAIT|FLOOD_WAIT)_(\d+)/.exec(m);
+            if (fw) { return { text: "探测：" + fw[0] + "，" + ms + "ms" + where, wait: +fw[2] }; }
+            return { text: "探测：" + ms + "ms 出错 " + m + where };
         }
         /* 重新取这条消息：新的文件引用（和文件在哪个 DC）。消息没了返回 false。取到了记下时间：主连接这会儿是通的（recover 第 2 步看它） */
         var refetchOkAt = 0;
@@ -719,7 +815,15 @@ var TG = (function () {
              * 6 秒就出画面、1.97MB/s。现在：第 1 步刚成功过（90 秒内，主连接确实通）就请 app.js 重新加载、回来接着放（onBroken 的 soft）——
              * 只拆下载那组连接要改后台线程（build/src/worker.js，换壳），老安装包用不上。第 1 步没成（多半是断网）、app.js 不接的照旧只重开 */
             recover: async function (level) {
-                if (level === 1) { return (await refetch()) ? "取到了，文件在 DC" + (fileDc() || "?") : "没取到（消息删了？）"; }
+                /* 第 1 步：重新取消息，同时探一下下载那条路（probe）；回 {text, wait} */
+                if (level === 1) {
+                    var pr = probe().catch(function (e) { return { text: "探测出错：" + (e && e.message) }; });
+                    var got = await Promise.race([
+                        refetch().then(function (ok) { return ok ? "取到了，文件在 DC" + (fileDc() || "?") : "没取到（消息删了？）"; }, function (e) { return "没取到：" + (e && e.message); }),
+                        sleep(12000).then(function () { return "重新取消息 12 秒没回"; })]);
+                    var p1 = await pr;
+                    return { text: got + "；" + p1.text, wait: p1.wait || 0 };
+                }
                 var dc = fileDc();
                 if (!dc) { return "不知道文件在哪个 DC，没动"; }
                 if (dc === await client.getPrimaryDcId()) {
@@ -736,14 +840,16 @@ var TG = (function () {
             },
             stream: function (offset, signal, throttle) {
                 var start = Math.floor(offset / CH) * CH, input = item.doc, p = { offset: start, fileSize: size, partSize: 512, throttle: hold(signal, throttle) };
+                var fresh = refetchOkAt > 0 && Date.now() - refetchOkAt < 60000;
+                lastStart = start;
                 /* 备选清晰度：mtcute 没把它解析成文档对象，自己拼原始的位置，DC 另外给（downloadAsIterable 收 params.dcId） */
                 if (alt) {
                     var r = altRaw();
-                    if (!r) { return { start: start, iter: guard((async function* () { throw new Error("这一档清晰度在消息里找不到了"); })()) }; }
+                    if (!r) { return { start: start, iter: guard((async function* () { throw new Error("这一档清晰度在消息里找不到了"); })(), false) }; }
                     input = { _: "inputDocumentFileLocation", id: r.id, accessHash: r.accessHash, fileReference: r.fileReference, thumbSize: "" };
                     p.dcId = r.dcId;
                 }
-                return { start: start, iter: guard(cut(client.downloadAsIterable(input, p), signal)) };
+                return { start: start, iter: guard(cut(client.downloadAsIterable(input, p), signal), fresh) };
             }
         };
     }

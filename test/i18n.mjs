@@ -47,10 +47,11 @@ app.forEach((l, i) => {
 
 /* 4. 选哪种语言（启动时 i18n.js 读 localStorage / navigator.language）。1.2.9 以前外国的新用户放过一部片子，第二次打开就成了中文：
  *    「跟系统语言」不存，有看过的记录就当成双语之前的老用户定成 zh 存下来。现在：没选过永远跟系统语言；被那条存成 zh 的一次性改回 en */
-function boot(stored, sys) {
+function boot(stored, sys, pkg) {
   const store = new Map(Object.entries(stored)), logs = [];
-  const c = { navigator: { language: sys }, localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); } },
+  const c = { navigator: { language: sys }, localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => { store.set(k, String(v)); }, removeItem: k => { store.delete(k); } },
               document: {}, Log: { report: (k, m) => logs.push(k + ': ' + m) } };
+  if (pkg) c.Boot = { info: () => ({ packaged: pkg }) };
   vm.createContext(c);
   vm.runInContext(fs.readFileSync(ROOT + 'app/js/i18n.js', 'utf8') + ';this.I18n = I18n;', c);
   return { lang: c.I18n.lang, why: c.I18n.why, store, logs };
@@ -87,7 +88,36 @@ for (const [name, stored, sys, want] of langCases) {
   const again = boot(stored, 'en-GB');
   if (again.lang !== 'zh' || again.logs.length) fail(`语言：改正之后手动选的中文没留住（${again.lang}，${again.logs.join(' / ')}）`);
 }
-console.log(`  语言：${langCases.length + 2} 种情况`);
+/* 4b. 退回 1.2.9 以前的安装包时它又存下 zh（2026-12-20，7YCY-SWRE：俄语系统、装的 1.2.6，1.2.20 标坏退回 1.2.6 跑了两天，回到 1.2.22 时
+ *     zh 已经存下、fix1 早做过，从此当成手动选的中文）。菜单里选的另记 tg.lang.menu；装的比 1.2.9 老、存着 zh、系统不是中文、没有这一笔 → 跟系统语言 */
+const oldPkg = [
+  ['老安装包存的 zh、俄语系统：跟系统（英文），zh 删掉', { ...seen, 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'ru-RU', '1.2.6', 'en', false],
+  ['老安装包存的 zh、西语系统：西语', { ...seen, 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'es-MX', '1.2.6', 'es', false],
+  ['老安装包、菜单里选过 zh：留着', { 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1', 'tg.lang.menu': '1' }, 'ru-RU', '1.2.6', 'zh', true],
+  ['新安装包、存着 zh（以前手动选的，没有那一笔）：留着', { 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'en-GB', '1.3.0', 'zh', true],
+  ['安装包正好 1.2.9：留着', { 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'en-GB', '1.2.9', 'zh', true],
+  ['老安装包、中文系统：不动', { 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'zh-CN', '1.2.6', 'zh', true],
+  ['老安装包、存着 en：不动', { 'tg.lang.v1': 'en', 'tg.lang.fix1': '1' }, 'ru-RU', '1.2.6', 'en', true],
+];
+for (const [name, stored, sys, pkg, want, kept] of oldPkg) {
+  const r = boot(stored, sys, pkg);
+  if (r.lang !== want) fail(`语言：${name} → ${r.lang}（要 ${want}，${r.why}）`);
+  if (kept !== r.store.has('tg.lang.v1')) fail(`语言：${name} → tg.lang.v1 ${r.store.has('tg.lang.v1') ? '还在（' + r.store.get('tg.lang.v1') + '）' : '被删了'}`);
+  if (!kept && !r.logs.some(l => /不是菜单里选的/.test(l))) fail(`语言：${name} → 没记那行日志：${r.logs.join(' / ')}`);
+}
+{
+  /* 菜单里选（I18n.set）记下那一笔：之后老安装包也不动它 */
+  const r = boot({ ...seen, 'tg.lang.fix1': '1' }, 'ru-RU', '1.2.6');
+  const c = { navigator: { language: 'ru-RU' }, localStorage: { getItem: k => (r.store.has(k) ? r.store.get(k) : null), setItem: (k, v) => { r.store.set(k, String(v)); }, removeItem: k => { r.store.delete(k); } },
+              document: {}, Boot: { info: () => ({ packaged: '1.2.6' }) } };
+  vm.createContext(c);
+  vm.runInContext(fs.readFileSync(ROOT + 'app/js/i18n.js', 'utf8') + ';this.I18n = I18n;', c);
+  c.I18n.set('zh');
+  if (r.store.get('tg.lang.menu') !== '1') fail('语言：菜单里选了 zh，没记 tg.lang.menu');
+  const again = boot(Object.fromEntries(r.store), 'ru-RU', '1.2.6');
+  if (again.lang !== 'zh') fail(`语言：菜单里选的 zh 被老安装包那条改掉了（${again.lang}）`);
+}
+console.log(`  语言：${langCases.length + 2 + oldPkg.length + 1} 种情况`);
 
 /* 5. 西语、葡语 */
 const tags = (s) => (String(s).match(/<\/?[a-z]+[^>]*>/gi) || []).join('');

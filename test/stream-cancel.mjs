@@ -188,7 +188,7 @@ await t('主 DC 上的文件：第 1 步刚取到过消息，第 2 步请 app.js
   const got = [];
   TG.onBroken((why, soft) => { got.push([why, soft]); return true; });
   const src = TG.source(item(2));
-  assert.match(await src.recover(1), /取到了，文件在 DC2/);
+  assert.match((await src.recover(1)).text, /取到了，文件在 DC2/);
   const r = await src.recover(2);
   assert.equal(rec, 0, '主 DC 不该 recreateDc');
   assert.equal(got.length, 1);
@@ -201,7 +201,7 @@ await t('主 DC 上的文件：第 1 步没成过（像断网）—— 不请重
   const got = [];
   TG.onBroken((why, soft) => { got.push(soft); return true; });
   const src = TG.source(item(2));
-  await assert.rejects(src.recover(1));
+  assert.match((await src.recover(1)).text, /没取到/);
   const r = await src.recover(2);
   assert.equal(got.length, 0, '断网时不该重新加载');
   assert.match(r, /只重开.*不重新加载/);
@@ -231,6 +231,88 @@ await t('app.js 不接 soft（回 false）：照旧只重开，onBroken 留着�
   assert.deepEqual(got, [true]);
   await assert.rejects(TG.source(item(4)).recover(2), /reading 'sent'/);
   assert.deepEqual(got, [true, false], '不接 soft 之后 onBroken 没留住');
+});
+
+/* 下载停了的第 1 步顺带探一下（2026-12-20）：直接要 4KB，floodSleepThreshold 0、maxRetryCount 0，不给 mtcute timeout / abortSignal；
+ * FLOOD_WAIT / FLOOD_PREMIUM_WAIT 当场报出来、回 wait；10 秒没回自己说 */
+const withCall = (call, extra) => { const st = fakeClient(Object.assign({ getMessages: msgOn(4) }, extra || {})); st.calls = []; st.client.call = (m, p) => { st.calls.push([m, p]); return call(m, p); }; return st; };
+const itemLoc = (dc) => ({ size: 64 << 20, doc: { dcId: dc, location: { _: 'inputDocumentFileLocation', id: 1, accessHash: 2, fileReference: new Uint8Array(1), thumbSize: '' } }, msg: { id: 1, chat: { id: 1 } } });
+await t('第 1 步探测：拿到字节 → 写多久、多少；参数照规矩（不给 timeout / abortSignal）', async () => {
+  const st = withCall(async () => ({ _: 'upload.file', bytes: new Uint8Array(4096) })), TG = await load(st);
+  const src = TG.source(itemLoc(4));
+  src.stream(3 << 20, new AbortController().signal, () => new Promise(() => {}));
+  const r = await src.recover(1);
+  assert.match(r.text, /取到了，文件在 DC4；探测：\d+ms 拿到 4096 字节（DC4，从 3\.0MB 要 4KB）/, r.text);
+  assert.equal(r.wait, 0);
+  const [m, p] = st.calls[0];
+  assert.equal(m._, 'upload.getFile'); assert.equal(m.offset, 3 << 20); assert.equal(m.limit, 4096);
+  assert.equal(p.dcId, 4); assert.equal(p.kind, 'download'); assert.equal(p.floodSleepThreshold, 0); assert.equal(p.maxRetryCount, 0);
+  assert.equal(p.timeout, undefined, '给了 mtcute timeout（老安装包的 Deque 会坏）'); assert.equal(p.abortSignal, undefined);
+});
+await t('第 1 步探测：FLOOD_PREMIUM_WAIT_37 → wait 37', async () => {
+  const st = withCall(async () => { throw new Error('Telegram API error 420: FLOOD_PREMIUM_WAIT_37'); }), TG = await load(st);
+  const r = await TG.source(itemLoc(4)).recover(1);
+  assert.equal(r.wait, 37, r.text);
+  assert.match(r.text, /探测：FLOOD_PREMIUM_WAIT_37/);
+});
+await t('第 1 步探测：10 秒没回 → 自己说，不挂着', async () => {
+  const st = withCall(() => new Promise(() => {})), TG = await load(st);
+  const t0 = Date.now(), r = await TG.source(itemLoc(4)).recover(1);
+  assert.match(r.text, /探测：10 秒没回/);
+  assert.ok(Date.now() - t0 < 12500, '等了 ' + (Date.now() - t0) + 'ms');
+});
+
+/* 新的文件引用也马上过期（2026-12-20，12-15 CK3G-NR4R 换人扫码之后）：连着 3 次就抛 refDead；第 2 次查那个 DC 上的授权是不是这个人，
+ * 不是就 notifyLoggedOut（删掉别的 DC 的钥匙）+ getMe，从头数 */
+function refClient(sameUser) {
+  const st = { streams: 0, notified: 0, gotMe: 0, asked: [] };
+  st.client = {
+    connect: async () => {}, getPrimaryDcId: async () => 2, recreateDc: async () => {},
+    getMessages: async () => [{ id: 1, chat: { id: 1 }, media: { dcId: 4, location: {} } }],
+    notifyLoggedOut: async () => { st.notified++; }, getMe: async () => { st.gotMe++; return { id: 7 }; },
+    call: async (m, p) => { st.asked.push(p && p.dcId || 'main'); return [{ id: p && p.dcId && !sameUser ? 666 : 7 }]; },
+    downloadAsIterable() { st.streams++; return (async function* () { throw new Error('Telegram API error 400: FILE_REFERENCE_EXPIRED'); })(); },
+  };
+  return st;
+}
+async function pull(src) { try { for await (const c of src.stream(0, new AbortController().signal, () => Promise.resolve()).iter) { void c; } return null; } catch (e) { return e; } }
+await t('新引用也过期：第 3 次抛 refDead（说清楚的话），不再标 freshRef；DC4 上是同一个人就不动授权', async () => {
+  const st = refClient(true), TG = await load(st), src = TG.source(itemLoc(4));
+  const e1 = await pull(src);
+  assert.ok(e1.freshRef && !e1.refDead, '第一次（引用本来就旧）：要标 freshRef');
+  const e2 = await pull(src), e3 = await pull(src), e4 = await pull(src);
+  assert.ok(!e2.refDead && !e3.refDead, '早了');
+  assert.ok(e4.refDead, '新引用连着过期 3 次还没放弃：' + e4.message);
+  assert.match(e4.message, /Telegram 不让下载这个文件/);
+  assert.deepEqual(st.asked, ['main', 4], '第 2 次没去问主连接和 DC4 各是谁');
+  assert.equal(st.notified, 0, '同一个人不该删授权');
+});
+await t('新引用也过期、DC4 上的授权是别人的：删掉别的 DC 的授权（notifyLoggedOut）、getMe 存回自己、从头数', async () => {
+  const st = refClient(false), TG = await load(st), src = TG.source(itemLoc(4));
+  const errs = [];
+  for (let i = 0; i < 6; i++) errs.push(await pull(src));
+  assert.equal(st.notified, 1); assert.equal(st.gotMe, 1);
+  assert.ok(!errs[3].refDead, '删了授权之后没从头数');
+  assert.ok(errs[5].refDead, '从头数之后又连着 3 次，没放弃');
+});
+await t('主 DC 上的文件：不查授权（同一把钥匙），照样 3 次放弃', async () => {
+  const st = refClient(false), TG = await load(st), src = TG.source(itemLoc(2));
+  st.client.getMessages = async () => [{ id: 1, chat: { id: 1 }, media: { dcId: 2, location: {} } }];
+  const errs = [];
+  for (let i = 0; i < 4; i++) errs.push(await pull(src));
+  assert.deepEqual(st.asked, []); assert.equal(st.notified, 0);
+  assert.ok(errs[3].refDead);
+});
+
+/* 这个库里的会话没了（getMe 401）、接下来要扫码：别的 DC 的授权一起删掉（notifyLoggedOut）；连不上之类的不删 */
+await t('getMe 401 → notifyLoggedOut 一次；网络错误不删', async () => {
+  const st = refClient(true), TG = await load(st);
+  st.client.getMe = async () => { throw new Error('Telegram API error 401: AUTH_KEY_UNREGISTERED'); };
+  assert.equal(await TG.me(), null);
+  assert.equal(st.notified, 1);
+  st.client.getMe = async () => { throw new Error('连接 15 秒没回'); };
+  assert.equal(await TG.me(), null);
+  assert.equal(st.notified, 1, '网络错误也删了授权');
 });
 
 await t('noAccess 认得「Peer with username … was not found」，不认数字编号的缓存缺失', async () => {

@@ -14,6 +14,8 @@
  * 几种造出来的情况（都是 11 月别人电视的诊断日志里的）：
  *   stall=K   出画面后跳到一半，数据源从此一个字节都不给（主连接还在、下载卡死那样），看播放器重开、升级（recover 1、2）、
  *             放弃；K>0 时 recover(K) 之后字节又来，要看到「字节又来了」、接着放。K=0 一直不给，约 100 秒后要说「下载停了」（~2 分钟）
+ *   flood=N（配 stall=0）：第 1 步（recover(1)）回「Telegram 让等 N 秒」（tg.js 的探测碰上 FLOOD_PREMIUM_WAIT），N 秒后断流解开：要等完、不升级到重建、
+ *             不说下载停了，「等完了…接着下」之后字节回来（2026-12-20）
  *   fatal=1   出画面之前媒体元素出错、MediaSource 被摘掉：之后 95 秒里不能有 js 错误（以前第 90 秒读摘掉的 SourceBuffer 抛错）
  *   resume=ms 出画面后暂停这么久再接着放：要有「接着放（暂停了…）」那行
  *             prestuck=1：暂停前让播放头停 300ms（playbackRate 0），监视那一跳看到「没走」—— 12-10 一台 Tizen 5.5（7hxy3b23）暂停几分钟
@@ -30,6 +32,16 @@
  *   corrupt=video|audio  那一路第一段媒体数据之后都换成不合法的盒子（MSE 当场出错，同 selftest 的 localPlay）；freeze=ms：头到手之后、
  *             出画面之前把主线程堵这么久（页面冻住）。两个一起：要报 cause「stale」（冻过，不当成声音 / 画面的问题，12-10 SZ9D-29HS）
  *   freezeplay=ms  放着的时候播放头停住、主线程堵这么久再放开：醒来之后不能有「卡了 20 秒」（冻住的那段不算），要有「计时器 N 秒没跑」
+ *   seekjank=ms  每次 playing（跳转之后接着放）把主线程堵这么久：电视上计时器粗，跳完第一跳就看到播放头走过了 0.04 秒，「出画面」和
+ *             「卡了 N 秒」落在同一跳里，跳转的等待被算成一次卡顿（12-13 PJ4N 每次快进后面一行「卡了 1.5s」，两次就提示网速慢，2026-12-20）。
+ *             跳完不能有「卡了」（RESULT 播完那行数）；配 LAT=1500 的 serve.mjs，跳转要等 1 秒以上
+ *   moov 在开头、视频晚 1 秒的：f=media/p_gap1s.mp4（node test/gen-extras.mjs）：要有「开头空档 0.000 → 1.000，跳过去」，几百毫秒出画面
+ *   dOps 输入采样率 44100 的 Opus：f=media/o_opus441.mp4：要放得起来（以前 CHUNK_DEMUXER_ERROR_APPEND_FAILED「Opus AudioSampleEntry sample rate mismatches…」）
+ *   freezefatal=ms  出画面 2.5 秒后主线程堵这么久（页面冻住 / 切到后台），之后进去的视频数据换成坏的：放着的时候解码出错要报 cause「stale」
+ *             （app.js 在当前位置原样重开，12-19 F2EC-2APK 切到后台 25 秒回来 PIPELINE_ERROR_INVALID_STATE，2026-12-20）；不冻的对照 freezefatal=0
+ *             要报不带 cause 的错（照常放不了）
+ *   prepause=1  出画面之前按两下确认（接着放、暂停）：停在暂停上、手上有第一帧，要算出画面（「到画面 …暂停着」），不能等到 90 秒说没出画面
+ *             （12-19 96BY-Q3Z7，2026-12-20）；之后再按一下要走起来
  *   没有 moov 的文件：f=media/n_nomoov.mp4（python3 -c 生成：ftyp 24 + free 8 + 64KB 的 mdat，见 CLAUDE.md 的测试那节）：
  *             要有一行「读到文件尾也没找到 moov：顶层盒子 …」（12-11 gewgesy7） */
 var q = new URLSearchParams(location.search);
@@ -42,7 +54,7 @@ function since(at, re) { return plog.filter(function (x) { return x.at >= at && 
 function sleep(t) { return new Promise(function (r) { setTimeout(r, t); }); }
 
 var blocked = false, unblockAt = +(q.get("stall") || q.get("headstall") || 0), refErr = !!q.get("ref");
-var headStall = q.get("headstall") !== null, headPhase = true;
+var headStall = q.get("headstall") !== null, headPhase = true, floodSecs = +(q.get("flood") || 0), floodDone = false;
 function hang(signal) { return new Promise(function (r) { var t = setInterval(function () { if (!blocked || (signal && signal.aborted)) { clearInterval(t); r(); } }, 200); }); }
 function httpSource(url, size) {
     var CH = Player.CH;
@@ -50,6 +62,11 @@ function httpSource(url, size) {
         size: size,
         dcs: function () { return Promise.resolve("：文件在 DC4，主连接在 DC2（测试台）"); },
         recover: function (level) {
+            if (floodSecs && level === 1 && !floodDone) {
+                floodDone = true;
+                setTimeout(function () { blocked = false; }, floodSecs * 1000);
+                return Promise.resolve({ text: "测试台：探测 FLOOD_PREMIUM_WAIT_" + floodSecs, wait: floodSecs });
+            }
             if (unblockAt && level >= unblockAt) { blocked = false; this.unblockedOnce = true; return Promise.resolve("测试台：断流解开了"); }
             return Promise.resolve("测试台：还断着");
         },
@@ -115,6 +132,9 @@ async function waitLanded(target, near, ms, from) {
     }
     var errs = 0;
     window.addEventListener("error", function (e) { errs++; R("js 错误 " + e.message); });
+    if (q.get("seekjank")) {
+        video.addEventListener("playing", function () { var until = performance.now() + +q.get("seekjank"); while (performance.now() < until) {} });
+    }
     var opts = { startAt: +(q.get("start") || 0) };
     if (q.get("fragmax")) { opts.fragMax = +q.get("fragmax") * 1048576; }
     if (q.get("hint")) { opts.durationHint = +q.get("hint"); }
@@ -144,6 +164,38 @@ async function waitLanded(target, near, ms, from) {
         headPhase = false;
         R("RESULT 头断流：" + Math.round((performance.now() - ts0h) / 1000) + " 秒后 " + hr + "，看门狗重开读取 " + since(0, /读文件头 20 秒/) + " 次，「字节又来了」" + since(0, /字节又来了/) +
           " 次，「打不开」" + since(0, /^打不开/) + " 次，状态序列 " + states.join(","));
+        R("DONE");
+        return;
+    }
+    if (q.get("freezefatal") !== null) {
+        var badNow = false, addSB2 = MediaSource.prototype.addSourceBuffer, appendSB2 = SourceBuffer.prototype.appendBuffer;
+        MediaSource.prototype.addSourceBuffer = function (mime) { var sb = addSB2.call(this, mime); sb.__kind = /^audio/.test(mime) ? "audio" : "video"; return sb; };
+        SourceBuffer.prototype.appendBuffer = function (buf) {
+            if (badNow && this.__kind === "video") { var j = new Uint8Array(Math.max(64, buf.byteLength || 0)); for (var k = 3; k < j.length; k += 4) { j[k] = 4; } return appendSB2.call(this, j); }
+            return appendSB2.call(this, buf);
+        };
+        await p.open(src0, opts);
+        await sleep(2500);
+        var tff = performance.now(), ffms = +q.get("freezefatal");
+        if (ffms) { var until2 = tff + ffms; while (performance.now() < until2) {} }
+        badNow = true;
+        var gotErr = await new Promise(function (r) { var tt = setInterval(function () { if (states.some(function (x) { return /^error/.test(x); })) { clearInterval(tt); r(true); } }, 200); setTimeout(function () { clearInterval(tt); r(false); }, 60000); });
+        var errState = states.filter(function (x) { return /^error/.test(x); })[0] || "";
+        R("RESULT 放着的时候" + (ffms ? "冻了 " + ffms + "ms 之后" : "（没冻）") + "解码出错：" + (gotErr ? errState : "60 秒没出错") + "，" +
+          (/#stale$/.test(errState) ? "cause stale（app.js 会原样重开）" : "没有 cause stale") + "，「放着的时候解码出错」" + since(tff, /^放着的时候解码出错/) + " 行");
+        R("DONE");
+        return;
+    }
+    if (q.get("prepause")) {
+        var op = p.open(src0, opts).then(function () { return "出画面了"; }, function (e) { return "rej:" + e.message; });
+        setTimeout(function () { p.toggle(); }, 50);
+        setTimeout(function () { p.toggle(); }, 300);
+        var pr = await Promise.race([op, sleep(20000).then(function () { return "等了 20 秒没出画面"; })]);
+        var pausedLine = since(0, /^到画面 .*暂停着/), tp = video.currentTime, wasPaused = video.paused;
+        p.toggle();
+        var mv = await waitMoving(tp, 3000);
+        R("RESULT 出画面之前按了暂停：" + pr + "（" + Math.round(performance.now() - t0) + "ms，" + (wasPaused ? "暂停着" : "在放") + "），「到画面…暂停着」" + pausedLine + " 行，再按一下 " +
+          (mv >= 0 ? mv + "ms 走起来" : "3 秒没走（✗）") + "，状态序列 " + states.join(","));
         R("DONE");
         return;
     }
@@ -180,7 +232,9 @@ async function waitLanded(target, near, ms, from) {
         }
         var fakeShown = plog.filter(function (x) { return x.at >= ts0 && (!unblockedAt || x.at < unblockedAt) && /出画面/.test(x.s); }).length;
         R("RESULT 断流：" + Math.round((performance.now() - ts0) / 1000) + " 秒后 t=" + video.currentTime.toFixed(1) + "，" + (blocked ? "还断着" : "解开了") + "，状态序列 " + states.join(",") + "，js 错误 " + errs +
-          "，断着的时候报了 " + fakeShown + " 次「出画面」" + (fakeShown ? "（✗ 假的）" : ""));
+          "，断着的时候报了 " + fakeShown + " 次「出画面」" + (fakeShown ? "（✗ 假的）" : "") +
+          (floodSecs ? "；限速：「让等」" + since(ts0, /Telegram 让等 .*不升级/) + " 行、「等完了」" + since(ts0, /^等完了/) + " 行、升到重建 " + since(ts0, /先重建到存这个文件的 DC/) + " 次" +
+                       (since(ts0, /先重建到存这个文件的 DC/) || states.some(function (x) { return /^error/.test(x); }) ? "（✗）" : "") : ""));
         R("DONE");
         return;
     }
@@ -235,7 +289,8 @@ async function waitLanded(target, near, ms, from) {
     p.seek(dur - 4, 0);
     var t1 = performance.now();
     while (!video.ended && performance.now() - t1 < 20000) { await sleep(100); }
-    R("RESULT 播完=" + video.ended + " t=" + video.currentTime.toFixed(2) + "/" + dur.toFixed(2) + " 状态序列 " + states.join(","));
+    var stl = since(0, /^卡了 [0-9.]+s @/);
+    R("RESULT 播完=" + video.ended + " t=" + video.currentTime.toFixed(2) + "/" + dur.toFixed(2) + "，「卡了」" + stl + " 次" + (stl && q.get("seekjank") ? "（✗ 跳转的等待算成了卡顿）" : "") + " 状态序列 " + states.join(","));
     R("DONE");
 })();
 </script>

@@ -28,6 +28,7 @@ for (let i = 0; i < 11; i++) {
  *     -c:v copy -c:a:0 copy -c:a:1 aac -b:a:1 96k -c:s mov_text -metadata:s:a:0 language=chi -metadata:s:a:0 handler_name=国语
  *     -metadata:s:a:1 language=eng -metadata:s:a:1 handler_name=导演评论 -metadata:s:s:0 language=chi -disposition:a:0 default -disposition:a:1 0 multi.mp4
  *   ep1/ep2.mp4：ffmpeg -ss 0/20 -i ../a_h264_fast.mp4 -t 12 -c copy epN.mp4；ext_gbk.srt = iconv -t gbk ext.srt
+ *   noaudio.mp4：ffmpeg -i ep1.mp4 -an -c copy noaudio.mp4（没有声音轨，ONLY=mute 的「画面太大 没声音」）
  * MKV 用 test/check-mkv.mjs 生成的（有就加上）。 */
 const extra = [];
 const addExtra = (path, o) => { if (!fs.existsSync(`${ROOT}test/media/${path}`)) return;
@@ -52,6 +53,10 @@ addExtra('ui/ep1.mp4', { title: '画面解不了 测试', fileName: 'badvideo.mp
 /* 12-13：页面冻过之后出画面前解码出错（先原样重开，不当成声音的问题）；画面超出电视按尺寸问的能力（说清楚、不当出事） */
 addExtra('ui/ep2.mp4', { title: '冻过之后 测试', fileName: 'frozen.mp4', duration: 12, width: 640, height: 360 });
 addExtra('ui/ep1.mp4', { title: '画面太大 测试', fileName: 'toobig.mp4', duration: 12, width: 640, height: 360 });
+/* 12-20：放着的时候页面冻过 / 切到过后台之后解码出错（在出错的地方原样重开）；没有声音轨的片子画面超出电视（不用不带声音再开，直接问） */
+addExtra('ui/ep2.mp4', { title: '又冻过 测试', fileName: 'frozen2.mp4', duration: 12, width: 640, height: 360 });
+addExtra('e_long_2h.mp4', { title: '切回来出错 测试', fileName: 'midfreeze.mp4', duration: 7200, width: 160, height: 90, rate: 1000000 });
+addExtra('ui/noaudio.mp4', { title: '画面太大 没声音', fileName: 'toobig_noaudio.mp4', duration: 12, width: 640, height: 360 });
 /* 96 kHz 的 AAC（12-08 以色列一台 Tizen 9 每部都解不了；j_aac96k.mp4 的条目里采样率照那台收到的片子写成 30464，test/gen-extras.mjs 造）：
  * 第一部声音那一路改坏 → 不带声音放出来、按电视记下、不传；第二部没改坏也直接不带声音放 */
 addExtra('j_aac96k.mp4', { title: '九十六千赫 一', fileName: 'aac96a.mp4', duration: 24, width: 640, height: 360 });
@@ -559,6 +564,17 @@ if ((!process.env.ONLY || process.env.ONLY === 'music') && musicItems.length) {
     console.log(`  ${ext.toUpperCase()} 走 Web Audio（decodeAudioData）：` + (ok ? '走起来、暂停、接着放、快进都对' : ' ✗ ' + JSON.stringify({ w0, p1, p2, r1, s1 })) + '，状态「' + await txt('#mu-state') + '」');
     await page.evaluate(() => Music.test.reject([]));
   }
+  /* 真的 .wav 文件（2026-12-20，12-18 96BY-Q3Z7：55MB 的 WAV 走 decodeAudioData 解了 60 秒）：<audio> 不收时先读 16 位 PCM，不走 decodeAudioData */
+  if (fs.existsSync(`${ROOT}test/media/music/src.wav`)) {
+    const n0 = await page.evaluate(() => Diag._test.ring().length), size = fs.statSync(`${ROOT}test/media/music/src.wav`).size;
+    await page.evaluate(() => Music.test.reject(['wav']));
+    await page.evaluate((size) => window.__app.playMusic([{ kind: 'music', key: 'muwav', fileKey: 'muwav', path: 'music/src.wav', ext: 'wav', title: 'WAV 文件', performer: '测试', mime: 'audio/wav',
+      size, duration: 40, fileName: 'src.wav', date: Date.now(), msg: { id: 399, chat: { id: 6 } }, info: { year: '', rating: '', director: '' } }], 0), size);
+    let w = null; for (let i = 0; i < 40 && !(w && w.time > 1.5); i++) { await sleep(250); w = await page.evaluate(() => window.__app.music()); }
+    const how = (await page.evaluate((n) => Diag._test.ring().slice(n).join('\n'), n0)).split('\n').filter(l => /改用 Web Audio 放起来了/.test(l)).pop() || '';
+    console.log('  ' + (w && w.time > 1.5 && /读 PCM/.test(how) ? '✓' : '✗') + ' .wav 文件 <audio> 不收：读 16 位 PCM 放（' + (how.replace(/^.*放起来了：/, '') || '没有那行') + '）');
+    await page.evaluate(() => Music.test.reject([]));       // 接着放着（下面「换到有视频的来源放一部：歌要停」要它）
+  }
   await key(10009); await sleep(400);
   /* 换到有视频的来源放一部：歌要停 */
   await key(37, 4); await key(40, 30);
@@ -833,6 +849,8 @@ if (process.env.ONLY === 'lang') {
   await page.reload(); await sleep(2500);
   await key(37, 4); await key(40, 30); await key(13); await sleep(400); await key(38, 3); await key(13); await sleep(2500);
   ok(await page.evaluate(() => I18n.lang + '/' + localStorage.getItem('tg.lang.v1')) === 'zh/zh', '在葡语界面的语言菜单里选「中文」→ ' + await page.evaluate(() => I18n.lang));
+  /* 菜单里选的另记一笔（2026-12-20）：老安装包（1.2.9 以前）存的 zh 和它分得开（i18n.js 的 MENU） */
+  ok(await page.evaluate(() => localStorage.getItem('tg.lang.menu')) === '1', '菜单里选的记下了 tg.lang.menu');
 }
 /* ---------- MPEG-TS（ONLY=ts 才跑）：放、退出来再放（缓存的头）、缓存项是空的（1.2.13 存坏的）再放 ---------- */
 if (process.env.ONLY === 'ts') {
@@ -937,8 +955,11 @@ if (process.env.ONLY === 'mute') {
     MediaSource.prototype.addSourceBuffer = function (mime) { const sb = add.call(this, mime); sb.__kind = /^audio/.test(mime) ? 'audio' : 'video'; sb.__n = 0; return sb; };
     SourceBuffer.prototype.appendBuffer = function (buf) {
       if (window.__corrupt && this.__kind === window.__corrupt && ++this.__n > 1) {
-        /* __freeze：第一段坏数据进去之前把主线程堵这么久（冒充页面冻住，12-10 SZ9D-29HS），只一次 */
+        /* __freeze：第一段坏数据进去之前把主线程堵这么久（冒充页面冻住，12-10 SZ9D-29HS），只一次；__freezeEach：每个 SourceBuffer 第一段坏数据之前都堵
+         * （每次打开都冻一次）；__corruptOnce：只坏这一段（之后原样重开的那次是好的） */
         if (window.__freeze) { const until = performance.now() + window.__freeze; window.__freeze = 0; while (performance.now() < until) {} }
+        if (window.__freezeEach && !this.__froze) { this.__froze = true; const until = performance.now() + window.__freezeEach; while (performance.now() < until) {} }
+        if (window.__corruptOnce) { window.__corrupt = ''; window.__corruptOnce = false; }
         const junk = new Uint8Array(Math.max(64, buf.byteLength || 0)); for (let i = 3; i < junk.length; i += 4) junk[i] = 4; return app.call(this, junk);
       }
       return app.call(this, buf);
@@ -1016,7 +1037,43 @@ if (process.env.ONLY === 'mute') {
   const perr7 = (await txt('#perr')) || '', inc7 = await page.evaluate(() => window.__inc.slice()), rep7 = await page.evaluate(() => !!document.querySelector('#perr .report'));
   ok(await errShown() && /画面|picture/.test(perr7) && !rep7 && !inc7.length, '画面超出这台电视 → 说清楚、不放留 issue 的码、不当出事：「' + perr7.slice(0, 80) + '」' + (inc7.length ? '，出事：' + inc7.join(' / ') : ''));
   await shot('71-mute-toobig');
+  await key(10009); await sleep(800);
+  /* 没有声音轨的（12-20 96BY-Q3Z7：8K 的 AV1、只有 DTS）：不用不带声音再开，直接问是不是画面超出了这台电视 */
+  const n9 = await page.evaluate(() => Diag._test.ring().length);
+  await page.evaluate(() => { window.__inc = []; window.__corrupt = 'video'; });
+  await search('画面太大 没声音'); await key(13);
+  for (let i = 0; i < 40 && !(await errShown()); i++) { await sleep(300); }
+  await sleep(500);
+  const perr9 = (await txt('#perr')) || '', inc9 = await page.evaluate(() => window.__inc.slice());
+  const r9 = await page.evaluate((n) => Diag._test.ring().slice(n).join('\n'), n9);
+  ok(await errShown() && /画面|picture/.test(perr9) && !inc9.length && !/不带声音再开一次/.test(r9), '没有声音轨、画面超出这台电视 → 直接说清楚、不当出事、没先不带声音再开：「' + perr9.slice(0, 80) + '」' + (inc9.length ? '，出事：' + inc9.join(' / ') : ''));
   await page.evaluate(() => { window.__corrupt = ''; MediaSource.isTypeSupported = window.__its; });
+  await key(10009); await sleep(800);
+  /* 冻过之后原样重开、又冻过又出错（12-20，12-14 474K-EFJK）：不改成不带声音放、不记 noAudio，照常报错 */
+  const n10 = await page.evaluate(() => Diag._test.ring().length);
+  await page.evaluate(() => { window.__inc = []; window.__corrupt = 'audio'; window.__freezeEach = 7000; });
+  await search('又冻过'); await key(13);
+  for (let i = 0; i < 80 && !(await errShown()); i++) { await sleep(300); }
+  await sleep(500);
+  const r10 = await page.evaluate((n) => Diag._test.ring().slice(n).join('\n'), n10), inc10 = await page.evaluate(() => window.__inc.slice());
+  ok(await errShown() && (r10.match(/原样重开「/g) || []).length === 1 && /原样重开之后又是页面冻过的出错/.test(r10) && !/不带声音重开「/.test(r10),
+     '冻过、原样重开、又冻过出错 → 照常报错，没走不带声音（出事 ' + inc10.length + ' 次：' + inc10.join(' / ').slice(0, 100) + '）');
+  await page.evaluate(() => { window.__corrupt = ''; window.__freezeEach = 0; });
+  await key(10009); await sleep(800);
+  /* 放着的时候冻过 / 切到过后台之后解码出错（12-20，12-19 F2EC-2APK：暂停着切到后台 25 秒，回来 PIPELINE_ERROR_INVALID_STATE、「放不了」）：
+   * 在出错的地方原样重开、接着放，不报错、不当出事 */
+  const n11 = await page.evaluate(() => Diag._test.ring().length);
+  await page.evaluate(() => { window.__inc = []; });
+  await search('切回来出错'); await key(13);
+  for (let i = 0; i < 40 && (await vt()) < 3; i++) { await sleep(300); }
+  const tb = await vt();
+  await page.evaluate(() => { window.__freeze = 6000; window.__corruptOnce = true; window.__corrupt = 'video'; });
+  for (let i = 0; i < 60 && !/原样重开「/.test(await page.evaluate((n) => Diag._test.ring().slice(n).join('\n'), n11)); i++) { await sleep(300); }
+  await sleep(4000);
+  const r11 = await page.evaluate((n) => Diag._test.ring().slice(n).join('\n'), n11), inc11 = await page.evaluate(() => window.__inc.slice()), ta = await vt();
+  ok(/放着的时候解码出错（t=/.test(r11) && /在 \d+:\d+ 原样重开一次/.test(r11) && !(await errShown()) && ta > tb && !inc11.length,
+     '放着的时候冻过之后解码出错 → 在出错的地方原样重开、接着放（' + tb.toFixed(1) + ' → ' + ta.toFixed(1) + '，' + (r11.match(/ app: .*原样重开一次.*/) || [''])[0].replace(/^.* app: /, '').slice(0, 90) + '）');
+  await page.evaluate(() => { window.__corrupt = ''; window.__freeze = 0; window.__corruptOnce = false; });
   await key(10009); await sleep(800);
 }
 /* ---------- archive.org 合集当来源（ONLY=ia 才跑，连真的 archive.org）：群里的合集链接问过认成列表 → 来源栏最上面的网页列表

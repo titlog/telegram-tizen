@@ -319,7 +319,7 @@ var Mp4 = (function () {
         if (tr.kind === "audio" && !tr.unsupported) {
             try {
                 var iso = isoAudio(b, entry, ver, c0, tr);
-                if (iso) { tr.stsd = iso.stsd; tr.stsdNote += "，改写成 ISO 的样子（" + iso.why + "）"; }
+                if (iso) { tr.stsd = iso.stsd; tr.isoWhy = iso.why; tr.stsdNote += "，改写成 ISO 的样子（" + iso.why + "）"; }
             } catch (e) { tr.stsdNote += "，改写不了：" + e.message; }
         }
         if (tr.kind === "video" && !tr.unsupported) {
@@ -351,18 +351,26 @@ var Mp4 = (function () {
      * - QuickTime 写法（v1 / v2 多出 16 / 36 字节，mp4a 的 esds 包在 wave 里）：2026-11-01…13 五台电视（Tizen 5.5–9.0）
      *   这样的文件 init 段一进去就 stream parsing failed（stsdNote 全是 mp4a[wave]），同一种编码 ISO 写法的照常放。
      *   10-28 两台 Tizen 9 的 CHUNK_DEMUXER_ERROR_APPEND_FAILED「像苹果编码器写的」多半也是它。
-     * - Opus 条目里的声道数和 dOps 对不上：「Opus AudioSampleEntry sample rate mismatches OpusSpecificBox STREAMINFO
-     *   channel count」（11-08 一台 Tizen 9，比的其实是声道数）。照 dOps 改。
+     * - Opus：Chromium 的 MP4 解析器（box_definitions.cc 的 AudioSampleEntry::Parse，120 那一版）对 Opus 查两样：条目的声道数 == dOps 的声道数
+     *   （「…channel count mismatches…channel count」），条目的采样率 == dOps 的输入采样率（提示写错成了「Opus AudioSampleEntry sample rate
+     *   mismatches OpusSpecificBox STREAMINFO channel count」）。11-14 以为后一句比的是声道数，只照 dOps 改了声道数；12-15 一台 Tizen 9
+     *   （QM7N-T645，wjpw8fg9）上 av01 + Opus 的 MP4 条目写 48000、dOps 写的是源的采样率，照样这句、不带声音放（2026-12-20）。
+     *   Opus 一律按 48 kHz 解，dOps 里的输入采样率只是说明：改成 48000，和条目一致。两样都照改。
      * 已经是 ISO 写法、对得上的不动（返回 null）：原样拷是放得好好的那些片子走的路 */
     function isoAudio(b, entry, ver, c0, tr) {
         var kids = children(b, c0, entry.e), wave = null, dops = null;
         kids.forEach(function (k) { if (k.type === "wave") { wave = k; } if (k.type === "dOps") { dops = k; } });
-        var why = [], ch = tr.channels, rate = tr.rate;
+        var why = [], ch = tr.channels, rate = tr.rate, opusIn = 0;
         if (ver) { why.push("QuickTime v" + ver); }
         if (wave) { why.push("esds 从 wave 里拿出来"); }
         if (tr.format === "Opus" && dops && dops.e - dops.p >= 2) {
+            if (rate !== 48000) { why.push("条目的采样率 " + rate + " → 48000"); }
             rate = 48000;
             if (b[dops.p + 1] && b[dops.p + 1] !== ch) { why.push("声道数 " + ch + " → " + b[dops.p + 1] + "（照 dOps）"); ch = b[dops.p + 1]; }
+            if (dops.e - dops.p >= 8) {
+                opusIn = u32(b, dops.p + 4);
+                if (opusIn !== 48000) { why.push("dOps 的输入采样率 " + opusIn + " → 48000"); }
+            }
         }
         if (!why.length) { return null; }
         var keep = [];
@@ -370,6 +378,10 @@ var Mp4 = (function () {
             if (k.type === "wave") {
                 var es = child(b, k, "esds");
                 if (es) { keep.push(b.subarray(es.s, es.e)); }
+            } else if (k.type === "dOps" && opusIn && opusIn !== 48000) {
+                var d = b.slice(k.s, k.e), at = k.p - k.s + 4;      // 版本 1、声道数 1、预跳 2，之后 4 字节输入采样率（大端）
+                d[at] = 0; d[at + 1] = 0; d[at + 2] = 0xBB; d[at + 3] = 0x80;
+                keep.push(d);
             } else if (/^(esds|dOps|dac3|dec3|dfLa|btrt)$/.test(k.type)) {
                 keep.push(b.subarray(k.s, k.e));
             }                                          // chan 之类 QuickTime 才有的不要
@@ -468,7 +480,8 @@ var Mp4 = (function () {
 
     /* edit list：第一段非空编辑的 media_time 就是「首帧往前挪多少」（B 帧的视频常见，等于首帧的 ctts）。
      * 前面的空编辑是整体延后，单位是电影时间刻度。 */
-    function editShift(b, trak, movieTs, ts) {
+    /* tr 给了就把看到的记在 tr.elst（{n 段数, delay 开头空编辑秒数, mt 第一段非空编辑的 media_time 秒数}，moov 那行写，2026-12-20） */
+    function editShift(b, trak, movieTs, ts, tr) {
         var elst = path(b, trak, ["edts", "elst"]);
         if (!elst) { return 0; }
         var v = b[elst.p], n = u32(b, elst.p + 4), o = elst.p + 8, delay = 0;
@@ -477,6 +490,7 @@ var Mp4 = (function () {
             var mt = v ? i64(b, o + 8) : i32(b, o + 4);
             o += v ? 20 : 12;
             if (mt === -1) { delay += dur; continue; }
+            if (tr) { tr.elst = { n: n, delay: delay / movieTs, mt: mt / ts }; }
             return mt - Math.round(delay * ts / movieTs);
         }
         return 0;
@@ -551,7 +565,7 @@ var Mp4 = (function () {
                 if (sz && u32(b, sz.p + 8) > 0) { sampleTable(b, stbl, tr); } else { tr.n = 0; tr.end = 0; tr.lastDelta = 0; }
             } else { sampleTable(b, stbl, tr); }
             /* 音频的 edit list 多是编码器预滚（1024/2112 个样本，20–50ms），表达它要负的显示时间，不值得；只认视频的。 */
-            tr.shift = tr.kind === "video" ? editShift(b, trak, movieTs, tr.timescale) : 0;
+            tr.shift = tr.kind === "video" ? editShift(b, trak, movieTs, tr.timescale, tr) : 0;
             tr.duration = Math.max(0, (tr.end - tr.shift) / tr.timescale);
             tracks.push(tr);
         });

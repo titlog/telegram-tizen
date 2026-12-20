@@ -7,8 +7,10 @@
  *   （再来一份 -movflags frag_keyframe+empty_moov 不带 default_base_moof 的 l_frag_old.mp4：基准偏移按老写法）
  * Opus 条目的声道数和 dOps 对不上的：同样的命令换 -c:a libopus -b:a 96k -movflags +faststart，输出 h_opus_chmismatch.mp4，
  *   再把 Opus 条目里的 channelcount（条目开头往后第 24 字节，两字节）改成 1
- * iPhone 式的 HEVC .mov（hvc1 条目里有 colr(nclc) 和 clap）、条目里采样率写成 30464 的 96 kHz AAC：node test/gen-extras.mjs
- *   → i_hevc_clap.mov、j_aac96k.mp4 */
+ * iPhone 式的 HEVC .mov（hvc1 条目里有 colr(nclc) 和 clap）、条目里采样率写成 30464 的 96 kHz AAC、dOps 里输入采样率写成 44100 的 Opus、
+ * moov 在开头视频晚 1 秒开始的：node test/gen-extras.mjs → i_hevc_clap.mov、j_aac96k.mp4、o_opus441.mp4、p_gap1s.mp4
+ * Opus 的 init 段：条目的采样率和 dOps 的输入采样率都要是 48000（Chromium 要两个一样，2026-12-20）。
+ * 视频首帧在 0：有开头空编辑的照空编辑的长度（p_gap1s.mp4 是 1 秒） */
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
@@ -77,6 +79,12 @@ for (const file of process.argv.slice(2)) {
       const ver = at > 0 ? init.readUInt16BE(at + 4 + 8) : -1;
       if (ver !== 0 || init.indexOf('wave') >= 0) fail(`音频 init 段不是 ISO 写法（条目 version ${ver}${init.indexOf('wave') >= 0 ? '，还有 wave' : ''}）`);
       if (tr.stsdNote) console.log('    ' + tr.stsdNote);
+      if (tr.format === 'Opus') {
+        const d = init.indexOf('dOps'), inRate = d > 0 ? init.readUInt32BE(d + 8) : -1, entryRate = at > 0 ? init.readUInt32BE(at + 28) >>> 16 : -1;
+        console.log(`    Opus：条目采样率 ${entryRate}，dOps 输入采样率 ${inRate}，声道 ${d > 0 ? init[d + 5] : '?'} / 条目 ${at > 0 ? init.readUInt16BE(at + 20) : '?'}`);
+        if (inRate !== 48000 || entryRate !== 48000) fail(`Opus 的 init 段采样率对不上（条目 ${entryRate}、dOps ${inRate}，Chromium 要都是 48000）`);
+        if (d > 0 && at > 0 && init[d + 5] !== init.readUInt16BE(at + 20)) fail('Opus 的 init 段声道数和 dOps 对不上');
+      }
     }
     /* 视频条目里 QuickTime 才有的 fiel / chrm 不进 init 段（mp4.js 的 isoVideo；11-14 一台 Tizen 5.5 的 init 段带着它们进不去），clap 也不进
      * （12-08 一台 Tizen 8 上 hvc1[hvcC,colr,clap] 进不去；i_hevc_clap.mov）。colr 留着。
@@ -125,7 +133,9 @@ for (const file of process.argv.slice(2)) {
     console.log(`    相对 pts 最大偏差 ${(maxd * 1000).toFixed(2)}ms（ffmpeg 整体挪了 ${(off * 1000).toFixed(1)}ms），按我们的时间戳首帧 ${firstPts.toFixed(4)}s`);
     if (maxd > 0.002) fail('pts 对不上');
     /* 首帧落在 0 靠的是 edit list；分段 MP4 常没有（ffmpeg 的 empty_moov 就没写），那就照文件说的（ffmpeg 读出来也一样），开头空档播放器会跳 */
-    if (tr.kind === 'video' && Math.abs(firstPts) > 0.001 && !(movie.fragmented && !tr.shift)) fail('视频首帧不在 0');
+    const wantFirst = tr.elst && tr.elst.delay ? tr.elst.delay : 0;
+    if (tr.elst) console.log(`    elst ${tr.elst.n} 段，开头空编辑 ${tr.elst.delay.toFixed(3)}s，media_time ${tr.elst.mt.toFixed(3)}s`);
+    if (tr.kind === 'video' && Math.abs(firstPts - wantFirst) > 0.001 && !(movie.fragmented && !tr.shift)) fail(`视频首帧不在 ${wantFirst}`);
     const gotKeys = got.filter(p => p.key).length;
     if (gotKeys !== (tr.keys ? tr.keys.length : tr.n)) fail(`拼完关键帧 ${gotKeys}`);
 

@@ -407,11 +407,14 @@ var Mkv = (function () {
         t.codecPrivate = asc;
         t.stsd = audio("mp4a", t, esds(0x40, asc));
     }
-    /* OpusHead（小端，RFC 7845）→ dOps（大端，Opus in ISOBMFF） */
+    /* OpusHead（小端，RFC 7845）→ dOps（大端，Opus in ISOBMFF）。输入采样率写 48000、不照 OpusHead：Chromium 的 MP4 解析器要它和条目里的采样率
+     * （Opus 一律 48000）一样，不一样就「Opus AudioSampleEntry sample rate mismatches …」整段拒收（12-15 一台 Tizen 9 上 MP4 里的 Opus，
+     * 见 mp4.js 的 isoAudio，2026-12-20）。这个数只是说明源是多少，解码一律 48 kHz。不是 48000 的记在 t.opusIn（MKV 头那行写） */
     function opusEntry(t, h) {
         var ch = h[9], pre = h[10] | (h[11] << 8), rate = (h[12] | (h[13] << 8) | (h[14] << 16)) + h[15] * 16777216, gain = h[16] | (h[17] << 8), fam = h[18];
         var tail = fam && h.length >= 21 + ch ? h.slice(19, 21 + ch) : new Uint8Array(0);
-        var dops = Mp4.box("dOps", Mp4.raw(function (w) { w.u8(0); w.u8(ch); w.u16(pre); w.u32(rate); w.u16(gain); w.u8(fam); w.bytes(tail); }, 11 + tail.length));
+        if (rate !== 48000) { t.opusIn = rate; }
+        var dops = Mp4.box("dOps", Mp4.raw(function (w) { w.u8(0); w.u8(ch); w.u16(pre); w.u32(48000); w.u16(gain); w.u8(fam); w.bytes(tail); }, 11 + tail.length));
         t.channels = ch;
         t.codec = "opus";
         t.stsd = audio("Opus", Object.assign({}, t, { rate: 48000 }), dops);

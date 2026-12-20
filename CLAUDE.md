@@ -72,7 +72,7 @@ spike/            探测版（mp4box）和引擎测量脚本，不进包
 ```bash
 node tools/collect.mjs | tee -a logs/app.log     # 终端 1
 zsh tools/deploy.sh                              # 终端 2
-node test/check.mjs test/media/*.mp4             # 改 mp4.js 之后（测试片用 ffmpeg 生成，见 test/check.mjs 头）
+node test/check.mjs test/media/*.mp4             # 改 mp4.js 之后（测试片用 ffmpeg 生成，见 test/check.mjs 头；ffmpeg 造不出来的几部：node test/gen-extras.mjs）
 node test/check-mkv.mjs test/media/mkv/*.mkv test/media/mkv/*.webm   # 改 mkv.js 之后
 node test/check-flac.mjs                         # 改 flac.js 之后
 node test/check-ts.mjs test/media/ts/*           # 改 ts.js（或 mkv.js 导出给它的那几个函数）之后
@@ -91,14 +91,16 @@ zsh tools/deploy.sh --loginexpiry                # 扫码页上后台线程的�
 zsh tools/deploy.sh --samples                    # README「拿什么试」那几部片在电视上走一遍：archive.org 解析 + 1080p 连放 + 快进，Sintel MKV + 字幕，
                                                  # 加 test/media 里两部声音条目要改写的、一段分段 MP4、暂停 6 秒再放、标成 MP4 的 TS、250MB 的分段 MP4 和两小时的 TS 跳到一半、archive.org 合集当列表、声音 / 画面解不了，
                                                  # 12-13 加的：暂停 25 秒再放不当场重开、读头挂住有看门狗、冻过之后的解码出错先原样重开、画面超出电视说清楚，
-                                                 # 12-18 加的：播放速度（菜单里调、量播放头走多快、跳转之后还在、换一部片子记着、调回 1 倍）（47 步，约 6 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
+                                                 # 12-18 加的：播放速度（菜单里调、量播放头走多快、跳转之后还在、换一部片子记着、调回 1 倍），
+                                                 # 12-20 加的：输入采样率 44100 的 Opus 带声音放、moov 在开头视频晚 1 秒、没声音轨的画面超出电视、出画面之前按了暂停、
+                                                 # 往后跳两次不算卡顿、放着的时候冻过之后解码出错原样重开（56 步，约 8 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --forward                    # 转发在真账号上走一遍：红键列表、返回取消、转进收藏夹、收藏夹在来源里、再删掉、放片子时按（10 步，1 分钟）
 zsh tools/deploy.sh --legacy                     # 在这台（有 BigInt 的）电视上强制用老电视那份 mtcute：正常那份、老那份各放同一部片子对照
-zsh tools/deploy.sh --music                      # 音乐在电视上走一遍：MP3 → FLAC（软件解）→ M4A，换歌、快进、返回接着放，<audio> 不收的 WAV / MP3 / M4A 改用 Web Audio（15 步）；先开 RATE=0 LAT=0 node test/serve.mjs
+zsh tools/deploy.sh --music                      # 音乐在电视上走一遍：MP3 → FLAC（软件解）→ M4A，换歌、快进、返回接着放，<audio> 不收的 WAV / .wav 文件 / MP3 / M4A 改用 Web Audio（16 步）；先开 RATE=0 LAT=0 node test/serve.mjs
 TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下好的版本：到主页查到测试版本，tizen run 开别的应用一分多钟再开回来，应当重新加载（3 步）
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
-node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / n_nomoov.mp4，见 player.html 头）
+node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1 / &flood=N）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / ?freezefatal= / ?prepause=1 / ?seekjank=（配 LAT=1500）/ n_nomoov.mp4 / p_gap1s.mp4 / o_opus441.mp4，见 player.html 头）
 node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
 ```
 **自测构建（--diag / --loginexpiry / --samples / --music / --forward / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
@@ -116,10 +118,11 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   [docs/多账号.md](docs/多账号.md)
 - **播放引擎**：自己写的 MP4 / MKV 解析 + MSE；按秒背压；音视频隔得远就分两路读；**三星的 MSE 不跨空档**，起点要落在音视频都有的地方；
   open GOP 跳转丢前导帧、先清缓冲再挪播放头；H.264 级别写小了改够、avcC 的 profile 写成 0 照 SPS 改；MKV 结尾 `ended` 不一定来；
-  **高过 1088 的 H.264 在 Tizen 5.5 / 6.0 上解不了**（说清楚、不当出事）；10 位的 H.264（High 10）、开头就没有能放的视频轨
+  **高过 1088 的 H.264 在 Tizen 5.5 / 6.0 / 6.5 上解不了**（说清楚、不当出事）；10 位的 H.264（High 10）、开头就没有能放的视频轨
   也说清楚、不当出事；**分段 MP4 64 MB 以内整份读进来、从 moof 拼样本表**（`parseMoov(moov, 整份)`），**更大的边下边拆**（frag.js，走 MKV 那条路；
   丢前导帧时关键帧的时长要撑过去，不然 MSE 丢到下一个关键帧）。**跳转后起点还没定（needStart）时下载从跳转目标算前方**（`playhead()`；1.2.16 以前
   TS、没有 Cues 的 MKV 往后跳超过 60 秒一个字节都不读）。H.264 隔行的在 moov 那行写「隔行（PAFF / MBAFF）」。**声音条目进 init 段前改成 ISO 写法**（QuickTime 的 `wave`、Opus 声道数和 `dOps` 对不上，电视的解析器都拒，`isoAudio()`）；
+  **Opus 的 dOps 里输入采样率一律写 48000**（Chromium 要它和条目一样，不然「Opus AudioSampleEntry sample rate mismatches…」整段拒收；MKV 的 `opusEntry` 也是，12-20）；
   视频条目去掉 QuickTime 的 `fiel` / `chrm` 和 `clap`（`isoVideo()`，没证实是 Tizen 5.5 / 8 拒 init 段的原因）。**标成 MP4 的 MPEG-TS** 说清楚、不当出事（不放）。
   **出画面前解码出错、又没有转好的清晰度：不带声音再开一次**（`tryMute`，11-30）：放出来了 = 声音的问题，没声音放、说一声、记进偏好（`noAudio`）、当出事传一次；
   还是不行 = 画面的问题，照常报错。moov 那行带 AAC 的 ASC 字节（24kHz 的是不是 HE-AAC 还没证实）。
@@ -128,11 +131,15 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   20 秒没字节走同一个阶梯，「重开」= 踢断这次请求接着要）。**暂停时清掉卡住的起点**（以前暂停久了按接着放当场重开）。**计时器两跳隔了 5 秒以上（页面冻住）
   那段不算卡住、不算没字节**（`clockTick`），冻过之后出画面前的解码出错原样重开一次、不当成声音的问题（cause `stale`，`tryFresh`）；状态行、放弃那几行记
   两跳最长隔多久、`visibilityState`、SourceBuffer 忙不忙。出画面要等播放头真挪到起点上（`sess.moved`）。「N 秒没收到」不算攒够了没在要的时间（`wantIdle`）。
+  12-20：**出画面之后**的解码出错、就在冻过 / 从后台切回来之后，也报 `stale`、在出错的地方原样重开（五分钟一次）；原样重开之后又是 `stale` 的照常报错、不改成不带声音。
+  **暂停着、手上有起点那一帧也算出画面**；**moov 在开头的从头放也跳开头空档**（`cleared`）；**跳转的等待不算卡顿**（`stuckSeek`）。下载停了的第 1 步**探一下**
+  （tg.js 的 `probe`：`upload.getFile` 4KB、`floodSleepThreshold: 0`，不给 mtcute `timeout`），**Telegram 让等（FLOOD_(PREMIUM_)WAIT）就等完再接着下**、不升级（`flood`，最多 5 分钟）；
+  自救一步之后 20 秒里出画面的看门狗不放弃（`graceUntil`）；**新的文件引用也马上过期连着 3 次**说清楚、不再试（`refDead`）。
   **不给 mtcute `abortSignal`**（它取消排着的请求会弄坏 `@fuman/utils` 的 Deque，安装包里 `build/fix-deps.mjs` 打包前改掉了），取消在 tg.js 里做（`cut` / `hold`）；
   客户端还是坏了（重建 DC 没成、「Connection destroyed」连着来）就重新加载、回来接着放（`TG.onBroken`）。AAC 的采样率认 ASC 的；48 kHz 以上的 AAC 解不了按电视记下。
   `fatal` 之后计时器都停（`sess.dead`），读 `buffered` 走 `sbBuffered()`。→ [docs/播放引擎.md](docs/播放引擎.md)
 - **电视解不了的音频**：DTS、TrueHD、ALAC，还有**嘴上说认的 FLAC**（MSE、`<audio>` 都不解）。视频里的 FLAC 音轨当放不了；
-  音乐里的 FLAC 用 flac.js 软件解成 WAV（`<audio>` 不收的大 WAV 改用 Web Audio 放，`pcmPlayer`）；音乐里的 ALAC 下的时候看 moov 认出来、说清楚、跳下一首。
+  音乐里的 FLAC 用 flac.js 软件解成 WAV（`<audio>` 不收的大 WAV 改用 Web Audio 放，`pcmPlayer`；真的 .wav 文件也先读 PCM，12-20）；音乐里的 ALAC 下的时候看 moov 认出来、说清楚、跳下一首。
   **Tizen 10 / 6.0 / 5.5 有的 `<audio>` 连 MP3 / M4A 都不收**（error 4）：改用 `decodeAudioData` 整首解开、Web Audio 放（`bufPlayer`），8 分钟以上不解（内存）。→ [docs/音乐.md](docs/音乐.md)
 - **`video.src`（三星自己的播放器）放网上的 MP4 不可靠**：网页链接里的 MP4 走播放引擎（`Web.httpSource`）。音频做成 blob 给 `<audio>` 是好的。
   → [docs/网页链接.md](docs/网页链接.md)
@@ -142,21 +149,26 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   **CSS 滤镜在电视上很贵**，模糊用小图拉伸。→ [docs/界面.md](docs/界面.md)
 - **界面文字**：写中文、套 `T()`（app.js）/ `tx()`（别的文件），英文在 i18n.js，**西语、葡语在 lang-es.js / lang-pt.js，加一句三张表都加**；
   `test/i18n.mjs` 卡着。**界面语言没手动选过就跟系统语言、什么都不存**
-  （1.2.9 以前外国新用户第二次打开会变中文；被那样存成 zh 的一次性改回 en，`tg.lang.fix1`）。→ [docs/界面.md](docs/界面.md)
+  （1.2.9 以前外国新用户第二次打开会变中文；被那样存成 zh 的一次性改回 en，`tg.lang.fix1`）。菜单里选的另记 `tg.lang.menu`：**装的安装包比 1.2.9 老、
+  存着 zh、系统不是中文、没有这一笔的，是退回老安装包时它存的**，删掉、跟系统语言（12-20）。→ [docs/界面.md](docs/界面.md)
 - **隐私**：往日志放群名、片名、文件名、搜索词、地址、账号名、ID 一律 `Diag.priv()`，diag-verify 卡着。**API ID / Hash 不进仓库、日志、
   issue、发布说明。** → [docs/自动更新与诊断日志.md](docs/自动更新与诊断日志.md)、[docs/发布包与API-ID.md](docs/发布包与API-ID.md)
 - **自动更新**：下次打开生效；**睡了半小时以上醒来、停在主页或退出播放回到主页时，网络通了就重新加载换上**（`Update.onWake` / `applyWhenOnline`，1.2.18；
   1.2.19 起先等网络，40 秒没网或者等的时候观众按了键就这次不换；主页上的搜索结果、播放记录和别的界面不换）。用更新包启动、两秒内出了 js 错误的下次退回安装包；没出错就没了的再给一次，连着两次才标坏（boot.js，只随安装包走）。
   手动上传不到 5 行不传。mtcute（`build/` 下任何东西）、hls.js 不随更新下发，改了就是换壳、`SHELL` 加一；只换打包目标、补 API 的例外改 `update/shell.json`
   的指纹（1.1.3、1.2.0 都是这样）。→ [docs/自动更新与诊断日志.md](docs/自动更新与诊断日志.md)
-- **多账号**：本地记录用 `Accounts.scope()`，认人看用户编号。会话在别处被结束（401）回扫码页；扫码的是另一个人就把这一行改成他；
+- **多账号**：本地记录用 `Accounts.scope()`，认人看用户编号。会话在别处被结束（401）回扫码页，**先 `notifyLoggedOut` 删掉别的 DC 的授权**（不删的话换人扫码之后
+  下载那几个 DC 还是以前那个人，文件引用次次过期，12-20）；扫码的是另一个人就把这一行改成他；
   进不去的群 / 频道说清楚、不当出事、从来源栏拿掉。**会话库 `peers` 表的号码、用户名是唯一索引**：库里另一个 id 的人占着，新来的人存不进去，
   mtcute 只说「IDB transaction was aborted」（11-26 账号注销后扫码，issue #5 / #6）：清掉 `peers` / `messageRefs` 再来一次（`clearPeers`，`test/peer-clash.mjs`）。→ [docs/多账号.md](docs/多账号.md)
 - **README.md 是英文**（GitHub 默认展示），中文在 README.zh.md；截图两套。→ [docs/README截图.md](docs/README截图.md)
-- **电视上还没验证**：Tizen 5.0 / 5.5 / 6.x 真机；AC-3 有没有声音；换音轨重开停在原处；真遥控器的长按；下一集倒计时；切换界面语言；
-  添加 / 切换 / 退出账号；在电视上用遥控器填 API ID；`<audio>` 不收的 MP3 / M4A 用 `decodeAudioData` 解不解得了（日志「改用 Web Audio 放起来了 / 也放不了」）；
-  下载卡死时哪一步让字节回来（「字节又来了」）；去掉 `fiel` / `chrm` 之后 Tizen 5.5 收不收 init 段；暂停久了再放画面不走（「接着放（暂停了…）」，
-  12-13 查出至少一部分是监视自己当场重开，改了之后还有没有）；主 DC 下载卡死时重新加载救不救得回来（「下载卡住了（…）：重新加载」之后出没出画面）；非 1 倍速时的声音（日志看不出，要听）；真遥控器上四色点那颗键（日志「按 Extra」还是「按 ColorF0Red」）。看到这些的日志再划掉。
+- **电视上还没验证**：Tizen 5.0 真机（5.5 / 6.0 / 6.5 别人的电视上放得了，12-20）；AC-3 有没有声音（别人的 5.5 / 8 上放 AC-3 不报错、看到结尾，听没听到日志看不出）；
+  真遥控器的长按；下一集倒计时；切换界面语言；添加 / 切换 / 退出账号；在电视上用遥控器填 API ID；`<audio>` 不收的 MP3 / M4A 用 `decodeAudioData` 解不解得了
+  （WAV 在 Tizen 5.5 上解得了、55MB 要 60 秒，12-18；MP3 / M4A 还没看到）；去掉 `fiel` / `chrm` 之后 Tizen 5.5 收不收 init 段；主 DC 下载卡死时重新加载救不救得回来
+  （12-18 TMPJ 第一次真触发，**没救回来**：重新加载之后照样 0 字节）；下载停了的时候是不是 Telegram 在限速（日志「探测：FLOOD_PREMIUM_WAIT_…」/「mtcute：upload.getFile 碰上 Telegram 让等」）；
+  换人扫码之后文件引用一直过期是不是别的 DC 的旧授权（日志「DC4 上的授权和主连接…是不是同一个人」）；非 1 倍速时的声音（日志看不出，要听）；
+  真遥控器上四色点那颗键（日志「按 Extra」还是「按 ColorF0Red」）。看到这些的日志再划掉。
+  12-20 划掉的：「字节又来了」（重建非主 DC 之后 4–14 秒回来过六次，也有重建了还不回来的）；暂停久了再放不走（1.2.21 以后没再出现，待机一夜接着放也走了）；换音轨重开停在原处。
 
 ## 专题（docs/）
 

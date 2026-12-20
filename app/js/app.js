@@ -1247,22 +1247,31 @@
         else if (phase === "note") { toast(msg, 5000); }
         else if (phase === "ended") { onEnded(); }
         else if (phase === "error") {
-            /* 页面冻过之后的解码出错（player.js 的 fatal，cause "stale"）：原样重开一次；重开之后还是出错，就当普通的出画面前解码出错 */
+            /* 页面冻过之后的解码出错（player.js 的 fatal，cause "stale"）：原样重开一次 */
             if (cause === "stale" && tryFresh(msg)) { return; }
-            if (cause === "stale") { cause = "decode"; }
+            /* 原样重开过之后又是冻过的出错（2026-12-20）：12-14 474K-EFJK 冻了 22.9 秒出错、原样重开、又冻 11.2 秒出错，接着就走进了「不带声音再开」——
+             * 放出来的话这部片子以后一直没声音，可声音没坏，坏的是冻住的页面。不改成不带声音 / 别的清晰度，照常报错 */
+            if (cause === "stale") { R("原样重开之后又是页面冻过的出错（" + msg + "）：不改成不带声音 / 别的清晰度，照常报错"); showError(msg, known); return; }
+            /* 这部片子这次已经放出来过、是放着的时候冻过才原样重开的：重开之后的出错不归到声音或画面（以前放得好好的） */
+            if (S.freshShown && (cause === "decode" || cause === "codec")) { R("这次播放先前放出来过、冻过才重开的，重开之后出错（" + msg + "）：不改成不带声音 / 别的清晰度"); showError(msg, known); return; }
             if (!tryAlt(cause) && !tryMute(cause, msg)) { showError(msg, known); }
         }
     }
     /* 2026-12-13：12-10 一台 Tizen 10（SZ9D-29HS）页面冻了 9.5 分钟，醒来出画面前 code=4，被当成「电视解不了声音」不带声音再开 ——
      * 放出来的话这部片子以后一直没声音（noAudio 记在这部片子上）；五次里观众每次都几秒内带声音重放、放出来了。冻过的不归到声音或画面，
-     * 带着原来的音轨、原来的清晰度原样重开一次（同一部片子这次播放里只一次） */
+     * 带着原来的音轨、原来的清晰度原样重开一次。
+     * 2026-12-20：出画面之后也是（12-19 F2EC-2APK 暂停着切到后台 25 秒，回来 PIPELINE_ERROR_INVALID_STATE、屏幕上「放不了」）：在出错的地方重开。
+     * 五分钟里只一次（一部片子放几个小时，中间切出去几次，每次都该救） */
     function tryFresh(msg) {
         var it = S.playing;
-        if (!it || it.kind === "web" || S.shown || S.freshTry || player !== mse) { return false; }
+        if (!it || it.kind === "web" || player !== mse || (S.freshAt && Date.now() - S.freshAt < 5 * 60000)) { return false; }
+        var at = S.shown ? (video.currentTime || S.startAt || 0) : (S.startAt || 0);
         S.playGen++;          // 出错那次的 open() 后面再 reject，别让它把错误又报出来
-        S.freshTry = true;
-        R("出画面前解码出错（" + msg + "），这之前页面冻过：不当成声音或画面的问题，原样重开一次");
-        play(it, { reopen: true, startAt: S.startAt || 0, fresh: true });
+        S.freshAt = Date.now();
+        S.freshShown = S.shown;
+        R((S.shown ? "放着的时候解码出错（" + msg + "），这之前页面冻过 / 切到过后台：在 " + fmtTime(at) + " 原样重开一次"
+                   : "出画面前解码出错（" + msg + "），这之前页面冻过：不当成声音或画面的问题，原样重开一次"));
+        play(it, { reopen: true, startAt: at, fresh: true });
         return true;
     }
 
@@ -1312,21 +1321,23 @@
         if (!it || it.kind === "web" || S.shown || S.alt || cause !== "decode" || player !== mse) { return false; }
         if (S.muteTry) {
             R("不带声音也放不了（" + msg + "）：不是声音的问题");
-            /* 画面超出了这台电视（按编码问说认、带上宽高再问说不认，12-11 一台 Tizen 5.5 的 4K 10 位 HEVC）：说清楚，不当出事 */
-            var big = mse.beyondTv();
-            if (big) {
-                R("这条视频轨（" + big.what + "）按编码问电视说认，带上宽高再问说不认（" + big.sized + "）：画面超出了这台电视，当成电视的限制，不当出事");
-                showError(T("这台电视解不了这部片子的画面（{0}）", big.what), true);
-                return true;
-            }
-            return false;
+            return beyondTv();
         }
         var cur = (S.tracks && S.tracks.audio || []).filter(function (a) { return a.current; })[0];
-        if (!cur) { return false; }
+        /* 本来就没在放声音（没有放得了的音轨，12-20 96BY-Q3Z7：8K 的 AV1、只有 DTS）：不用再开一次，直接问是不是画面超出了这台电视 */
+        if (!cur) { return beyondTv(); }
         S.playGen++;          // 带声音那次的 open() 后面再 reject，别让它把错误又报出来
         S.muteTry = { msg: msg, audio: cur.codec || "", rate: cur.rate || 0 };
         R("出画面前解码出错（" + msg + "），没有转好的清晰度：不带声音再开一次，分清是声音（" + (cur.codec || "?") + "）还是画面");
         play(it, { reopen: true, startAt: S.startAt || 0, noAudio: true });
+        return true;
+    }
+    /* 画面超出了这台电视（按编码问说认、带上宽高再问说不认，12-11 一台 Tizen 5.5 的 4K 10 位 HEVC）：说清楚，不当出事 */
+    function beyondTv() {
+        var big = mse.beyondTv();
+        if (!big) { return false; }
+        R("这条视频轨（" + big.what + "）按编码问电视说认，带上宽高再问说不认（" + big.sized + "）：画面超出了这台电视，当成电视的限制，不当出事");
+        showError(T("这台电视解不了这部片子的画面（{0}）", big.what), true);
         return true;
     }
     /* 菜单里换清晰度：在当前位置重开（和换音轨一样），记下这部片子的选择（"" = 原画） */
@@ -1366,7 +1377,9 @@
         spinS.lastBytes = p.bytes; spinS.lastT = now;
         if (now - spinS.at < 3000) { return; }
         /* 「正在重试」只在播放器真的在重开 / 升级时写（p.retrying）：以前头到手之前一个字节不来也这么写，其实谁都没在试（12-13） */
-        var note = p.idle > 8000 && p.ahead < 10 ? (p.retrying ? T("网络没有数据（{0} 秒），正在重试…", Math.round(p.idle / 1000)) : T("网络没有数据（{0} 秒）", Math.round(p.idle / 1000)))
+        /* Telegram 让等（下载限速，player.js 的 flood）：说在等什么，不说网络 */
+        var note = p.flood ? T("Telegram 限速，{0} 秒后接着下", p.flood) :
+                   p.idle > 8000 && p.ahead < 10 ? (p.retrying ? T("网络没有数据（{0} 秒），正在重试…", Math.round(p.idle / 1000)) : T("网络没有数据（{0} 秒）", Math.round(p.idle / 1000)))
                  : mbStr(p.bytes) + (spinS.rate >= 0 ? " · " + spinS.rate.toFixed(1) + " MB/s" : "");
         $("spin-text").innerHTML = esc(spinS.base) + "<div class='sub'>" + esc(note) + "</div>";
     }
@@ -1403,7 +1416,7 @@
         if (!again) { resetSubs(it); }
         showOverlay();
         spin(true, again ? (opts.alt !== undefined ? T("换清晰度…") : opts.noAudio || opts.fresh ? T("正在打开…") : T("换音轨…")) : T("正在打开…"));
-        if (!again) { S.muteTry = null; S.freshTry = false; }
+        if (!again) { S.muteTry = null; S.freshAt = 0; S.freshShown = false; }
         var p = Store.getProgress(it.fileKey);
         var startAt = again ? opts.startAt : p && !p.done && p.t > 20 ? p.t : 0;
         S.startAt = startAt;
@@ -1458,6 +1471,7 @@
         }).then(function () {
             if (S.playing !== it || S.playGen !== gen) { return; }
             S.shown = true;
+            S.freshShown = false;        // 原样重开之后放出来了：之后再出错照常分（tryAlt / tryMute 看它）
             R("出画面 " + Math.round(performance.now() - t0) + "ms");
             if (alt && S.altAuto) {
                 S.altAuto = false;

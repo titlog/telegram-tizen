@@ -11,6 +11,9 @@
  * 外国的新用户放过一部片子，第二次打开就被当成老用户、换成了中文（11 月的诊断日志里一再出现「升级前就在用（保持中文），系统语言 en-GB」，
  * 后面紧跟着观众自己切回英文）。只有中文界面的版本只在 10-18 开源当天那几个小时，第一个发布版 1.0.0 已经是双语，这条拿掉了。
  * 被它存成 zh 的电视：一次性改正（下面的 MIG），每台电视只做一次。
+ * 2026-12-20：1.2.9 以前的安装包还会再存一次 —— 更新包启动失败退回安装包（老的 boot.js 一次没走到首页就标坏）时跑的就是它：12-12…19
+ * 7YCY-SWRE（俄语系统，装的 1.2.6）退回 1.2.6 跑了两天，回到 1.2.22 时 zh 已经存下、MIG 早做过，从此当成「手动选的」中文。
+ * 现在菜单里选的另记一笔（MENU）；安装包比 1.2.9 老、存着 zh、系统不是中文、又没有这一笔的，就是它存的：删掉、跟系统语言。
  *
  *   I18n.lang（"zh" | "en" | "es" | "pt"）、I18n.t(key, ...)、I18n.date(d)、I18n.apply()（换掉 index.html 里 data-i18n 的元素）、I18n.set(lang)、
  *   I18n.LANGS / I18n.NAMES（每种语言用它自己写的名字，选语言的菜单用）、I18n.add(lang, 表)
@@ -36,9 +39,23 @@ var I18n = (function () {
             if (typeof Log !== "undefined") { Log.report("app", "界面语言：系统是 " + (sys || "空") + "，原来存的 zh 改成 en（一次性）"); }
         }
     }
+    var MENU = "tg.lang.menu";
+    var pkg = "";
+    try { pkg = typeof Boot !== "undefined" && Boot.info ? Boot.info().packaged || "" : ""; } catch (e) {}
+    if (lang === "zh" && !/^zh/i.test(sys) && get(MENU) !== "1" && pkg && older(pkg, "1.2.9")) {
+        try { localStorage.removeItem(KEY); } catch (e) {}
+        lang = null;
+        why = "存着的 zh 是老安装包 " + pkg + " 存的（不是菜单里选的），改回跟系统语言";
+        if (typeof Log !== "undefined") { Log.report("app", "界面语言：系统是 " + (sys || "空") + "，装的是 " + pkg + "，存着的 zh 不是菜单里选的（退回老安装包时它存的），改回跟系统语言"); }
+    }
+    function older(a, b) {
+        var x = String(a).split("."), y = String(b).split(".");
+        for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) { return d < 0; } }
+        return false;
+    }
     var LANGS = ["zh", "en", "es", "pt"], NAMES = { zh: "中文", en: "English", es: "Español", pt: "Português" };
     function fromSys(s) { return /^zh/i.test(s) ? "zh" : /^es/i.test(s) ? "es" : /^pt/i.test(s) ? "pt" : "en"; }
-    if (LANGS.indexOf(lang) < 0) { lang = fromSys(sys); why = "跟系统语言"; }
+    if (LANGS.indexOf(lang) < 0) { lang = fromSys(sys); why = why === "手动选的" ? "跟系统语言" : why; }
 
     var EN = {
         /* ---------- index.html ---------- */
@@ -281,6 +298,13 @@ var I18n = (function () {
         "不认识的文件格式（不是 MP4 也不是 MKV）": "Unknown file format (neither MP4 nor MKV)",
         "下载停了：{0} 秒一个字节都没收到，重连过也一样。检查一下网络，退出来再放一次":
             "The download stopped: nothing arrived for {0} seconds, even after reconnecting. Check the network, then go back and play it again",
+        /* 2026-12-20：Telegram 限速（player.js 的 flood）、新的文件引用也马上过期（tg.js 的 refDead） */
+        "Telegram 限制了这个账号的下载速度，要等 {0} 分钟才能接着下。过一会儿再放":
+            "Telegram is limiting this account's download speed and asks to wait {0} minutes before continuing. Try again in a while",
+        "Telegram 限制了下载速度，等 {0} 秒再接着下…": "Telegram is limiting the download speed — continuing in {0} s…",
+        "Telegram 限速，{0} 秒后接着下": "Telegram rate limit: continuing in {0} s",
+        "Telegram 不让下载这个文件：拿到新的文件引用也马上说过期了（试了 {0} 次）":
+            "Telegram won't let this file be downloaded: even a fresh file reference expired at once (tried {0} times)",
         "读到文件尾也没找到 moov": "No moov found before the end of the file",
         "不是 MKV（没有 EBML 头）": "Not an MKV (no EBML header)",
         "MKV 里没有 Segment": "No Segment in the MKV",
@@ -403,7 +427,8 @@ var I18n = (function () {
         for (var i = 0; i < els.length; i++) { els[i].innerHTML = t(els[i].innerHTML.trim()); }
     }
 
-    function set(l) { put(KEY, l); }
+    /* 菜单里选的：另记一笔（MENU），老安装包存的 zh 和这个分得开（上面） */
+    function set(l) { put(KEY, l); put(MENU, "1"); }
 
     return { lang: lang, sys: sys, why: why, t: t, date: date, apply: apply, set: set, add: add, LANGS: LANGS, NAMES: NAMES,
              keys: function () { return Object.keys(EN); }, table: function (l) { return TABLES[l]; } };

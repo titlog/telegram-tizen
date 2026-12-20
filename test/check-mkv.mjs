@@ -10,6 +10,7 @@
  *     -c:a:1 copy -c:s:0 srt -c:s:1 ass -metadata:s:a:0 language=chi -metadata:s:a:0 title=国语 -metadata:s:a:1 language=eng \
  *     -metadata:s:a:1 title=English -metadata:s:s:0 language=chi -metadata:s:s:1 language=eng -disposition:a:0 default -disposition:a:1 0 m_multi.mkv
  *   ffmpeg -t 20 -i $M/a_h264_fast.mp4 -c:v libvpx-vp9 -b:v 800k -deadline realtime -cpu-used 8 -g 48 -c:a libopus -b:a 96k m_vp9_opus.webm
+ *   o_opus441.mkv：node test/gen-extras.mjs（OpusHead 里输入采样率改成 44100；dOps 里要写成 48000）
  *   ffmpeg -i $M/a_h264_fast.mp4 -c:v copy -c:a flac m_flac.mkv
  *   ffmpeg -i $M/a_h264_fast.mp4 -c:v copy -c:a libmp3lame -b:a 128k m_mp3.mkv
  *   ffmpeg -i $M/a_h264_fast.mp4 -c:v copy -c:a eac3 -b:a 192k m_eac3.mkv
@@ -180,6 +181,13 @@ for (const file of process.argv.slice(2)) {
       /* stsd 里的声道数（AC-3 的从帧头来） */
       const ch = (t.stsd[16 + 8 + 16] << 8) | t.stsd[16 + 8 + 17];
       if (ch !== s.channels && t.codec !== 'opus') console.log(`    （stsd 声道 ${ch}，ffprobe ${s.channels}）`);
+    }
+    /* Opus：条目的采样率和 dOps 的输入采样率都要是 48000（Chromium 要两个一样；OpusHead 里写的是源的，o_opus441.mkv 写 44100，2026-12-20） */
+    if (t.codec === 'opus' && t.stsd) {
+      const sb = Buffer.from(t.stsd), d = sb.indexOf('dOps'), e = sb.indexOf('Opus');
+      const inRate = d > 0 ? sb.readUInt32BE(d + 8) : -1, entryRate = e > 0 ? sb.readUInt32BE(e + 28) >>> 16 : -1;
+      console.log(`    Opus：条目采样率 ${entryRate}，dOps 输入采样率 ${inRate}${t.opusIn ? '（OpusHead 里是 ' + t.opusIn + '）' : ''}`);
+      if (inRate !== 48000 || entryRate !== 48000) fail(`Opus 的 stsd 采样率对不上（条目 ${entryRate}、dOps ${inRate}）`);
     }
   });
   if (/long/.test(file) && info.cues) {

@@ -231,10 +231,13 @@ var Music = (function () {
          * - FLAC 解出来的 WAV（<audio> 不收大 WAV，11-13 那台 Tizen 6.0）：下好的 blob 里读出 16 位 PCM，pcmPlayer 一段段放；
          * - 别的（MP3、M4A…）：Tizen 10 上 <audio> 对每一首 MP3 / M4A 都是 DECODER_ERROR_NOT_SUPPORTED，Tizen 6.0 上 MP3 是 Format error，
          *   同一首在 Tizen 9 上放得了（11 月诊断日志）。decodeAudioData 是浏览器自己的软件解码，不走电视的播放器：整首解成 AudioBuffer，
-         *   bufPlayer 放。太长的不解（DECODE_MAX_SEC，内存）。解不解得开、用了多久，成没成都记一行 —— 电视上还没验证过 */
+         *   bufPlayer 放。太长的不解（DECODE_MAX_SEC，内存）。解不解得开、用了多久，成没成都记一行。
+         * - 真的 .wav 文件（2026-12-20）：先照 FLAC 解出来的那样读 16 位 PCM（不用解码，马上放）。以前它走 decodeAudioData：12-18 96BY-Q3Z7（Tizen 5.5）
+         *   一首 55MB 的 WAV 解了 60 秒才出声。读不出（24 位、浮点）的才交给 decodeAudioData */
         function viaWebAudio(my, it, url, why) {
             clearInterval(watch);
-            var t0 = performance.now(), isWav = it.ext === "flac", Ctx = window.AudioContext || window.webkitAudioContext;
+            var flacWav = it.ext === "flac", realWav = it.ext === "wav", isWav = flacWav || realWav;
+            var t0 = performance.now(), Ctx = window.AudioContext || window.webkitAudioContext;
             var fmt = isWav ? "WAV" : String(it.ext || it.mime || "?").toUpperCase();
             if (!Ctx) { fail(my, why + "；" + tx("这台电视也没有 Web Audio")); return; }
             if (!isWav) {
@@ -251,19 +254,26 @@ var Music = (function () {
             fetch(url).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
                 if (my !== token) { return; }
                 ab = buf.byteLength;
+                var wavNote = "";
                 if (isWav) {
                     var w = wavPcm(buf);
-                    if (!w) { throw new Error("读不出 WAV"); }
-                    dropWav();
-                    wav = pcmPlayer(w, function () { if (my === token) { ended(); } });
-                    return "读 PCM " + Math.round(performance.now() - t0) + "ms，" + w.ch + " 声道 " + w.rate + "Hz";
+                    if (w) {
+                        dropWav();
+                        wav = pcmPlayer(w, function () { if (my === token) { ended(); } });
+                        return "读 PCM " + Math.round(performance.now() - t0) + "ms，" + w.ch + " 声道 " + w.rate + "Hz";
+                    }
+                    if (flacWav) { throw new Error("读不出 WAV"); }
+                    /* 不是 16 位 PCM 的 .wav：只能 decodeAudioData，照样看长度 */
+                    var sec2 = it.duration || 0;
+                    if (sec2 > DECODE_MAX_SEC) { throw new Error(tx("这台电视放不了这首 {0}；改用软件解码只能放 {1} 分钟以内的，这首 {2} 分钟", fmt, DECODE_MAX_SEC / 60, Math.round(sec2 / 60))); }
+                    wavNote = "不是 16 位 PCM，";
                 }
                 ctx = new Ctx();
                 return decodeAudio(ctx, buf).then(function (ab2) {
                     if (my !== token) { closeCtx(ctx); return; }
                     dropWav();
                     wav = bufPlayer(ctx, ab2, function () { if (my === token) { ended(); } });
-                    return "decodeAudioData " + Math.round(performance.now() - t0) + "ms，" + ab2.numberOfChannels + " 声道 " + ab2.sampleRate + "Hz，解出来 " +
+                    return wavNote + "decodeAudioData " + Math.round(performance.now() - t0) + "ms，" + ab2.numberOfChannels + " 声道 " + ab2.sampleRate + "Hz，解出来 " +
                         Math.round(ab2.length * ab2.numberOfChannels * 4 / 1048576) + " MB";
                 });
             }).then(function (how) {
