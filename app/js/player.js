@@ -141,8 +141,8 @@ var Player = (function () {
         function visState() { try { return document.visibilityState || "?"; } catch (e) { return "?"; } }
         /* 页面上次从后台切回来是什么时候（2026-12-20）：12-19 一台 Tizen 10（F2EC-2APK）暂停着切到后台 25 秒，回来就是
          * PIPELINE_ERROR_INVALID_STATE，屏幕上「放不了」—— 电视把解码器收走了。出画面之后的解码出错看它（fatal） */
-        var visibleAt = 0;
-        try { document.addEventListener("visibilitychange", function () { if (!document.hidden) { visibleAt = performance.now(); } }); } catch (e) {}
+        var visibleAt = 0, hiddenAt = 0;
+        try { document.addEventListener("visibilitychange", function () { if (document.hidden) { hiddenAt = performance.now(); } else { visibleAt = performance.now(); } }); } catch (e) {}
         function clockTick(sess, now) {
             var gap = sess.tickAt ? now - sess.tickAt : 0;
             sess.tickAt = now;
@@ -158,6 +158,14 @@ var Player = (function () {
                 R("计时器 " + (gap / 1000).toFixed(1) + " 秒没跑（页面 " + visState() + "，" + (video.paused ? "暂停着" : "在放") + "）：这段不算卡住、不算没字节" +
                   (sess.freezes === 3 ? "（再有就只在状态行里数）" : ""));
             }
+            /* 告诉 app（2026-12-20，issue #9：一台 Tizen 6.0 放 HEVC 10 位 + E-AC-3 5.1 开 1.5 / 1.75 倍，页面一次冻 10 秒上下，
+             * 冻了几次应用就没了；app 在倍速下把这部片子改回 1 倍）。fg：页面在前台、这段时间里没切到后台过 —— 待机、切走再回来不算
+             * （醒来时可能先跑计时器、后到 visibilitychange，所以切走那一下也看） */
+            var away = function (at) { return at && now - at <= gap + 2000; };
+            var fg = visState() === "visible" && !away(visibleAt) && !away(hiddenAt);
+            if (sess.opts.onFreeze) { try { sess.opts.onFreeze({ gap: gap, fg: fg, paused: video.paused }); } catch (e) {} }
+            /* 日志那一圈马上存（平时 15 秒存一次）：冻过之后应用没了的话，最后这几行还在 */
+            try { Diag.flush(); } catch (e) {}
             return gap;
         }
         /* 现场：计时器两跳最长隔了多久（win：这一段状态行以来；不然打开以来）、页面看不看得见、哪条 SourceBuffer 在忙 */

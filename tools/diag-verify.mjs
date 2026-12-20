@@ -26,7 +26,7 @@ async function t(name, fn) {
 function television({ ua = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36", storage = new Map(), reportTo = "", diagTo = "https://diag.test/v1/upload", selftest = "", start = Date.UTC(2026, 9, 21, 4), withLog = false } = {}) {
   let clock = start;
   const timers = new Map(); let nextTimer = 1;
-  const sent = [], reported = [], collector = [];
+  const sent = [], reported = [], collector = [], on = {};
   const responder = { fn: () => [200, JSON.stringify({ id: "abc23456" })] };
   class FakeDate extends Date {
     constructor(...a) { super(...(a.length ? a : [clock])); }
@@ -56,8 +56,8 @@ function television({ ua = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit
     localStorage, XMLHttpRequest: XHR,
     navigator: { userAgent: ua },
     window: { crypto: { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = (i * 37 + 11) % 256; return a; } },
-              addEventListener() {} },
-    document: { hidden: false, addEventListener() {} },
+              addEventListener(k, fn) { on[k] = fn; } },
+    document: { hidden: false, addEventListener(k, fn) { on[k] = fn; } },
     console: { log() {} },
     Boot: { info: () => ({ packaged: "1.2.0", running: "1.3.0", note: "" }), scriptName: (s) => s },
     REPORT_TO: reportTo, DIAG_TO: diagTo, SELFTEST: selftest,
@@ -85,7 +85,9 @@ function television({ ua = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit
     }
     clock = until;
   }
-  return { Diag, sent, reported, collector, storage, advance, responder, sandbox };
+  /* 切到后台 / 回到前台、页面关掉（pagehide） */
+  const fire = (k, hidden) => { if (hidden !== undefined) sandbox.document.hidden = hidden; on[k](); };
+  return { Diag, sent, reported, collector, storage, advance, responder, sandbox, fire };
 }
 
 const lastBody = (tv) => JSON.parse(tv.sent[tv.sent.length - 1].body);
@@ -204,12 +206,61 @@ await t("重开应用：上次的日志还在，中间有一行分界；编号�
   const a = television({ storage });
   a.Diag.record("播放", "上一次的最后一行");
   a.advance(20000);
+  a.Diag.bye();
   const b = television({ storage });
   const ring = b.Diag._test.ring();
   assert.ok(ring.some((l) => l.includes("上一次的最后一行")));
   assert.match(ring[ring.length - 1], /新的一次启动/);
   assert.equal(b.Diag.status().device, a.Diag.status().device);
   assert.match(a.Diag.status().device, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+});
+
+/* issue #9：日志里正常退出和崩掉看着一样。上次停在前台（没切到后台、没走退出）的，下次启动记一行 */
+await t("上次在前台的时候没了：下次启动记一行，带最后记到的时间", () => {
+  const storage = new Map();
+  const a = television({ storage });
+  a.Diag.record("player", "计时器 11.5 秒没跑（页面 visible，在放）");
+  a.advance(20000);          // 那一圈 15 秒存一次，「最后记到」是存的那一刻
+  const b = television({ storage, start: Date.UTC(2026, 9, 21, 4, 5) });
+  const ring = b.Diag._test.ring();
+  const i = ring.findLastIndex((l) => /新的一次启动/.test(l));
+  assert.match(ring[i + 1], /diag: 上次在前台的时候没了（最后记到 10-21 \d\d:00:15，没切到后台、没走退出）/);
+  assert.ok(b.reported.some((l) => /上次在前台的时候没了/.test(l)));
+  /* 这次启动又是 up：再崩一次也记 */
+  b.advance(20000);
+  const c = television({ storage });
+  assert.equal(c.Diag._test.ring().filter((l) => /上次在前台的时候没了/.test(l)).length, 2);
+});
+
+await t("切到后台、退出、重新加载（pagehide）的不记；回到前台之后没了的记", () => {
+  for (const [what, end, crash] of [
+    ["切到后台", (tv) => tv.fire("visibilitychange", true), false],
+    ["按返回退出", (tv) => tv.Diag.bye(), false],
+    ["pagehide", (tv) => tv.fire("pagehide"), false],
+    ["后台又回到前台", (tv) => { tv.fire("visibilitychange", true); tv.fire("visibilitychange", false); tv.advance(20000); }, true],
+  ]) {
+    const storage = new Map();
+    const a = television({ storage });
+    a.Diag.record("播放", "放着");
+    end(a);
+    const b = television({ storage });
+    assert.equal(b.Diag._test.ring().some((l) => /上次在前台的时候没了/.test(l)), crash, what);
+  }
+});
+
+await t("flush 马上存（冻过之后应用没了，最后几行还在）；第一次装上来的不记", () => {
+  const storage = new Map();
+  const a = television({ storage });
+  assert.ok(!a.Diag._test.ring().some((l) => /上次在前台/.test(l)));
+  a.Diag.record("player", "计时器 9.6 秒没跑");
+  assert.ok(!String(storage.get("tg.diag.ring") || "").includes("9.6 秒"));
+  a.Diag.flush();
+  assert.ok(String(storage.get("tg.diag.ring")).includes("9.6 秒"));
+  /* 关掉诊断日志：不存 */
+  const off = new Map([["tg.diag.off", "1"]]);
+  const d = television({ storage: off });
+  d.Diag.flush(); d.Diag.bye();
+  assert.ok(!off.has("tg.diag.life") && !off.has("tg.diag.ring"));
 });
 
 /* ---------------- 什么时候传 ---------------- */

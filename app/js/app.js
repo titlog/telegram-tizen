@@ -1417,6 +1417,8 @@
         showOverlay();
         spin(true, again ? (opts.alt !== undefined ? T("换清晰度…") : opts.noAudio || opts.fresh ? T("正在打开…") : T("换音轨…")) : T("正在打开…"));
         if (!again) { S.muteTry = null; S.freshAt = 0; S.freshShown = false; }
+        /* 上一部冻住时改回了 1 倍（onFreeze）：新的一部照存的速度放 */
+        if (!again && S.rate !== Store.rate()) { R("播放速度回到存的 " + rateText(Store.rate()) + "（上一部改回过 " + rateText(S.rate) + "）"); S.rate = Store.rate(); applyRate(""); }
         var p = Store.getProgress(it.fileKey);
         var startAt = again ? opts.startAt : p && !p.done && p.t > 20 ? p.t : 0;
         S.startAt = startAt;
@@ -1462,6 +1464,7 @@
             durationHint: it.duration || 0,
             onMoov: function (m) { Store.putMoov(mkey, m); },
             onTracks: function (tr) { if (S.playing === it) { gotTracks(it, tr); } },
+            onFreeze: function (f) { if (S.playing === it && S.playGen === gen) { freezeAtRate(f); } },
             onSub: function (key, pts, dur, data, extra) {
                 var e = S.subs && S.subs.it === it && S.subs.emb[key];
                 /* 图形字幕（PGS）一个显示集几 KB 到几十 KB、一部片几千个，蓝光 remux 常带四五条：定下显示哪条之后只存那一条
@@ -2023,6 +2026,18 @@
     applyRate("");
     video.addEventListener("loadedmetadata", function () { applyRate("有了元数据"); });
     video.addEventListener("playing", function () { applyRate("放起来"); });
+    /* 倍速下页面冻住，这部片子改回 1 倍（2026-12-20，issue #9）：一台 Tizen 6.0 放 HEVC 10 位 + E-AC-3 5.1 的 MKV，开 1.5 / 1.75 倍
+     * 几分钟之后先卡几秒、再整页冻 10 秒上下（状态行里两条 SourceBuffer 都在忙，前面还缓冲着 55 秒），冻了几次应用就没了；同一台
+     * 1–2 倍放别的片子、1 倍放这部都没冻过。只在页面在前台时（待机、切走再回来的不算），存的速度不动、下一部还是它，菜单里还能调回去 */
+    function freezeAtRate(f) {
+        if (!f.fg || f.gap > 60000 || S.rate === 1) { return; }
+        var old = S.rate;
+        S.rate = 1;
+        applyRate("");
+        R("页面冻了 " + (f.gap / 1000).toFixed(1) + " 秒，播放速度是 " + rateText(old) + "：这部片子改回 1 倍（存的 " + rateText(Store.rate()) + " 不动，下一部还是它）");
+        toast(T("这部片子开 {0} 时电视卡住了，已改回正常速度", rateText(old)), 6000);
+        try { Diag.flush(); } catch (e) {}
+    }
     function stepRate(dir) {
         var i = RATES.indexOf(S.rate), old = S.rate;
         i = i < 0 ? RATES.indexOf(1) : i + dir;
@@ -2347,6 +2362,7 @@
     /* ---------- 按键 ---------- */
 
     function exitApp() {
+        try { Diag.bye(); } catch (e) {}
         try { tizen.application.getCurrentApplication().exit(); } catch (e) { window.close(); }
     }
 

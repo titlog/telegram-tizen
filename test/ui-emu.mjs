@@ -655,6 +655,18 @@ if (!process.env.ONLY || process.env.ONLY === 'speed') {
   await search('双音轨'); await key(13); await sleep(3500);
   const p3 = await pace(3000);
   ok(await rate() === 1.5 && Math.abs(p3 - 1.5) < 0.25, `重新加载之后放：${await rate()}x，${p3.toFixed(2)} 倍`);
+  /* 倍速下页面冻住（issue #9）：主线程忙 6.5 秒 = 计时器两跳隔 6.5 秒 → 这部改回 1 倍、说一声；存的还是 1.5，换一部片子回到 1.5 */
+  await page.evaluate(() => { const t = Date.now(); while (Date.now() - t < 6500) {} });
+  await sleep(1500);
+  const frz = await txt('#toast');
+  ok(await rate() === 1 && await page.evaluate(() => Store.rate()) === 1.5 && /1\.5x/.test(frz) && /页面冻了 \d+\.\d 秒，播放速度是 1\.5x/.test(await ring()),
+     `1.5 倍时页面冻 6.5 秒：<video> ${await rate()}x，存的 ${await page.evaluate(() => Store.rate())}，提示「${frz}」`);
+  await shot('62-speed-freeze');
+  await key(10009); await sleep(800);
+  await search('测试剧'); await key(13); await sleep(3000);
+  ok(await rate() === 1.5 && /播放速度回到存的 1\.5x/.test(await ring()), `换一部片子回到存的 1.5 倍（${await rate()}x）`);
+  await key(10009); await sleep(800);
+  await search('双音轨'); await key(13); await sleep(3500);
   await speedRow(); await key(37, 6); await sleep(200);
   const low = (await menuRows())[1];
   await key(39, 1); await key(13); await sleep(300);

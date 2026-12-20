@@ -18,7 +18,7 @@ var Diag = (function () {
     var ENDPOINT = "https://diag.titdev.nl/v1/upload";   /* bilibili-tizen/server/README.md */
     var APP = "telegram-tizen";
 
-    var K_RING = "tg.diag.ring", K_DEVICE = "tg.diag.device", K_SENT = "tg.diag.sent", K_OFF = "tg.diag.off";
+    var K_RING = "tg.diag.ring", K_DEVICE = "tg.diag.device", K_SENT = "tg.diag.sent", K_OFF = "tg.diag.off", K_LIFE = "tg.diag.life";
 
     /* 600 行大约是一部片子从起播到放弃的全部，加上之前那次启动；字数上限让 localStorage 占用在 300KB 上下
      * （UTF-16），和同一份配额里的更新包（约 400KB）、看到哪里的记录都离得远。 */
@@ -98,8 +98,8 @@ var Diag = (function () {
     /* ---------------- 那一圈 ---------------- */
 
     function pad(n) { return n < 10 ? "0" + n : String(n); }
-    function stamp() {
-        var d = new Date();
+    function stamp(d) {
+        d = d || new Date();
         return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
                pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
     }
@@ -118,6 +118,16 @@ var Diag = (function () {
         if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
         if (!enabled()) { return; }
         put(K_RING, JSON.stringify(ring));
+        mark("");
+    }
+
+    /* 这次启动停在哪（2026-12-20，issue #9）：日志里正常退出和崩掉看着一样，都是最后一行之后接着下一次启动。
+     * up：在前台；bg：切到后台 / 待机（之后被系统关掉不算毛病）；out：退出了（pagehide、按返回退出、重新加载）。存那一圈时带上时间。
+     * 下次启动看到的还是 up：在前台的时候没了 —— 崩了、被系统关掉，或者遥控器上的键直接关的（Exit 键走不走 pagehide 没验证） */
+    var life = "up";
+    function mark(s) {
+        if (s) { life = s; }
+        if (enabled()) { put(K_LIFE, JSON.stringify({ s: life, at: now() })); }
     }
 
     function push(line) {
@@ -303,9 +313,9 @@ var Diag = (function () {
         /* Tizen 多半是挂起而不是杀进程；藏起来的页面可能再也跑不到那个 15 秒的定时器。 */
         try {
             document.addEventListener("visibilitychange", function () {
-                if (document.hidden) { persist(); }
+                if (document.hidden) { mark("bg"); persist(); } else { mark("up"); }
             });
-            window.addEventListener("pagehide", persist);
+            window.addEventListener("pagehide", function () { mark("out"); persist(); });
         } catch (e) {}
     }
 
@@ -315,11 +325,20 @@ var Diag = (function () {
         scrub: scrub,
         record: record,
         incident: incident,
+        /* 马上存那一圈（播放器在页面冻过之后调：冻过之后应用没了的话，最后这几行还在） */
+        flush: persist,
+        /* app.js 按返回退出之前调：退出不一定走得到 pagehide */
+        bye: function () { mark("out"); persist(); },
         /* app.js 的 window.onload 里调：日志通道，再记一行分界，留下来的那一圈看得出哪次启动从哪开始。 */
         init: function (opts) {
             if (opts && opts.report) { report = opts.report; }
             if (enabled()) {
+                var prev = parse(get(K_LIFE));
                 push(stamp() + " diag: —— 新的一次启动 ——");
+                if (prev && prev.s === "up" && prev.at) {
+                    report("diag", "上次在前台的时候没了（最后记到 " + stamp(new Date(prev.at)) + "，没切到后台、没走退出）：崩了、被系统关掉，或者是遥控器上的键直接关的");
+                }
+                mark("up");
                 /* 也要过了三分钟的间隔，不然补传只会被它拦下。 */
                 setTimeout(retryMissed, Math.max(RETRY_AFTER, (sentState().at || 0) + AUTO_GAP - now()));
             }

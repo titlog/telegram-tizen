@@ -191,6 +191,7 @@ I18n.add("pt", {
     "← 不调 0.0 秒 →": "← Sem ajuste (0.0 s) →",
     "播放速度": "Velocidade de reprodução",
     "正常": "normal",
+    "这部片子开 {0} 时电视卡住了，已改回正常速度": "A TV travou com este vídeo a {0}; voltou à velocidade normal",
     "下一集": "Próximo episódio",
     "转发": "Encaminhar",
     "转发到…（遥控器红键）": "Encaminhar para… (botão vermelho)",

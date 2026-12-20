@@ -263,6 +263,15 @@
         p = at ? await pace(5000) : 0;
         check("2 倍时往后跳 10 分钟（没下载到的地方）：落到附近、还是 2 倍", !!at && vid().playbackRate === 2 && near(p, 2),
               at ? landMs + "ms 落到，电视上 " + vid().playbackRate + "x，" + p.toFixed(2) + " 倍，「设回」" + logged(/播放速度是 .*设回/) + " 行" : "30 秒没落到：" + stateNow());
+        /* 倍速下页面冻住（issue #9，12-20）：主线程堵 6.5 秒 = 计时器两跳隔 6.5 秒 → 这部改回 1 倍、屏幕上说一声；存的 2 不动 */
+        var tb = performance.now();
+        while (performance.now() - tb < 6500) {}
+        var held = await until(function () { return vid().playbackRate === 1 ? true : null; }, 4000);
+        var tEl = document.getElementById("toast"), said = (tEl && tEl.style.display !== "none" && tEl.textContent) || "";   // 提示 6 秒，量速度之前读
+        await wait(1000);
+        p = await pace(5000);
+        check("2 倍时页面冻 6.5 秒：这部改回 1 倍、屏幕上说一声、存的还是 2", !!held && Store.rate() === 2 && near(p, 1) && /2x/.test(said) && logged(/页面冻了 [\d.]+ 秒，播放速度是 2x/) === 1,
+              "电视上 " + vid().playbackRate + "x，存的 " + Store.rate() + "，" + p.toFixed(2) + " 倍，提示「" + said + "」，日志那行 " + logged(/页面冻了/) + " 行");
         await toSpeedRow();
         for (var i = 0; i < 7; i++) { key(37); await wait(150); }           // 2 → 0.5，再往左到头了不动
         press(13); await wait(300);
