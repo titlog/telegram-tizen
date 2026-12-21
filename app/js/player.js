@@ -175,6 +175,18 @@ var Player = (function () {
             return "，计时器两跳最长隔 " + (g / 1000).toFixed(1) + "s" + (sess.freezes ? "（冻过 " + sess.freezes + " 次）" : "") + "，页面 " + visState() +
                    "，SourceBuffer " + (busy.length ? busy.join("/") + " 在忙" : "空闲");
         }
+        /* 电视还剩多少内存、页面的 JS 堆多大（2026-12-21，issue #10）：1.2.20–1.3.3 的 tg.js 下载每块都被留着（cut 的 Promise.race），
+         * 老电视下到 400–900MB 内存耗尽、在前台没了，日志里只看得到一行行正常的状态行。状态行带上这两个数，再有往下掉 / 往上涨的看得出来。
+         * 取不到（桌面没有 tizen；performance.memory 不精确的话 Chromium 二十分钟才更新一次）就不写 */
+        function memNote() {
+            var s = "";
+            try {
+                var si = typeof tizen !== "undefined" && tizen.systeminfo;
+                if (si && si.getAvailableMemory) { s += "，内存剩 " + Math.round(si.getAvailableMemory() / 1048576) + "MB" + (si.getTotalMemory ? "/" + Math.round(si.getTotalMemory() / 1048576) + "MB" : ""); }
+            } catch (e) {}
+            try { if (performance.memory && performance.memory.usedJSHeapSize) { s += "，JS 堆 " + Math.round(performance.memory.usedJSHeapSize / 1048576) + "MB"; } } catch (e) {}
+            return s;
+        }
         /* 多久没要到字节：从「最后一个字节」和「攒够了、gate 不要」里晚的那个算 —— 前方攒够 60 秒时 gate 不发请求，那段不是在等网络
          * （12-11 argqyhkx 报「272 秒一个字节都没收到」，前 110 秒是攒够了没在要；7hxy3b23 的「1222 秒」大半也是） */
         function wantIdle(sess, now) { return now - Math.max(sess.lastByteAt || sess.t0, sess.gatedAt || 0); }
@@ -1461,7 +1473,7 @@ var Player = (function () {
                     var dt = (now - lastLine) / 1000;
                     R("状态 t=" + t.toFixed(0) + "/" + sess.duration.toFixed(0) + " 前方 " + (frontier() - t).toFixed(0) + "s 下载 " +
                       ((sess.bytes - lastBytes) / 1048576 / dt).toFixed(2) + "MB/s 窗口 " + mb(sess.lanes.reduce(function (n, l) { return n + l.win.total; }, 0)) + "（" + sess.lanes.length + " 路）卡顿 " + stalls +
-                      (video.paused ? " 暂停着" : "") + (video.playbackRate !== 1 ? " " + video.playbackRate + " 倍速" : "") + scene(sess, true));
+                      (video.paused ? " 暂停着" : "") + (video.playbackRate !== 1 ? " " + video.playbackRate + " 倍速" : "") + scene(sess, true) + memNote());
                     sess.winGap = 0;
                     lastLine = now;
                     lastBytes = sess.bytes;

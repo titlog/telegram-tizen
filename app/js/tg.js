@@ -710,15 +710,26 @@ var TG = (function () {
             return Promise.resolve(p).then(function (v) { return signal.aborted ? never() : v; });
         };
     }
+    /* 等下一块，signal 先 abort 就当场回 STOP。每块自己挂一个 abort 监听、这块到了就摘掉（2026-12-21，issue #10）——
+     * 1.2.20–1.3.3 是整条下载共用一个等 abort 的 promise（stop），每块 Promise.race([下一块, stop])：stop 一直不结束，每次 race 都在它身上
+     * 挂一个回调，回调连着那次 race 的结果，也就是那块 512KB。老电视的 V8（Tizen 5.5 = Chromium 69、6.0 = 76）一直留着它们，
+     * 不跳转的话下多少就攒多少：7YCY-SWRE（Tizen 6.0）同一部 3.8GB 的片子在 1.2.20 / 1.3.3 上连着八次下到 720–860MB 就在前台没了
+     * （页面先冻十几秒），退回安装包 1.2.6（还没有这段）那两天一条下载连着下 3.6–3.9GB 都没事；BGX6-Z9WY、WXA4-X8VK（5.5）400–460MB 就没了。
+     * 桌面的新 V8 不留，测不出来（test/stream-cancel.mjs 查的是「不拿一直不结束的 promise 去 race、监听不越挂越多」） */
+    function nextOr(it, signal) {
+        return new Promise(function (resolve, reject) {
+            if (signal.aborted) { resolve(STOP); return; }
+            function onAbort() { signal.removeEventListener("abort", onAbort); resolve(STOP); }
+            signal.addEventListener("abort", onAbort);
+            /* abort 之后它才落定（成功、失败）：resolve / reject 已经落过一次，什么都不做 —— 失败也不会成「未处理的 Promise 异常」 */
+            it.next().then(function (r) { signal.removeEventListener("abort", onAbort); resolve(r); },
+                           function (e) { signal.removeEventListener("abort", onAbort); reject(e); });
+        });
+    }
     async function* cut(it, signal) {
-        var stop = signal ? new Promise(function (resolve) {
-            if (signal.aborted) { resolve(STOP); } else { signal.addEventListener("abort", function () { resolve(STOP); }, { once: true }); }
-        }) : null;
         try {
             while (true) {
-                var n = it.next();
-                n.catch(function () {});          // abort 之后它才失败的话没人接，别成了「未处理的 Promise 异常」
-                var r = stop ? await Promise.race([n, stop]) : await n;
+                var r = signal ? await nextOr(it, signal) : await it.next();
                 if (r === STOP) { var e = new Error("取消了"); e.name = "AbortError"; throw e; }
                 if (r.done) { return; }
                 yield r.value;

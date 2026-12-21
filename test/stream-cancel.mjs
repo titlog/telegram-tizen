@@ -43,7 +43,7 @@ function fakeClient(opts) {
   };
   return st;
 }
-async function load(st) {
+async function load(st, extra) {
   const ctx = {
     console, Promise, setTimeout, clearTimeout, performance, Date, Error, URL,
     Log: { report() {} },
@@ -53,6 +53,7 @@ async function load(st) {
     Player: { CH: 512 * 1024 },
   };
   ctx.window = { addEventListener() {} };
+  Object.assign(ctx, extra || {});
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(new URL('../app/js/tg.js', import.meta.url), 'utf8') + '\nthis.TG = TG;', ctx);
   await ctx.TG.init();
@@ -93,6 +94,38 @@ await t('abort：等着的 next() 当场以 AbortError 结束，之后不再要�
   await tick(5);
   assert.equal(st.finished, 1, 'mtcute 那边的 finally 没跑（工人不停）');
   assert.equal(st.asked, 2, '取消之后还在要块');
+});
+
+/* 1.2.20–1.3.3 的 cut 整条下载共用一个等 abort 的 promise，每块 Promise.race([下一块, 它])：它一直不结束，每次 race 都在它身上挂一个回调、
+ * 连着那块 512KB。老电视的 V8（Chromium 69 / 76）一直留着，下到 400–900MB 内存耗尽、在前台没了（issue #10，7YCY-SWRE、BGX6-Z9WY）。
+ * 新 V8 不留、量内存测不出来，这里查写法：同一个 promise 不被反复拿去 race，abort 监听不越挂越多 */
+await t('一条下载连着下 300 块：不拿同一个一直不结束的 promise 反复去 race，abort 监听不越挂越多；之后 abort 照样当场生效', async () => {
+  let maxRaced = 0;
+  const raced = new Map();
+  const P = new Proxy(Promise, { get(target, k, rcv) {
+    if (k !== 'race') return Reflect.get(target, k, rcv);
+    return (arr) => { for (const x of arr) { const n = (raced.get(x) || 0) + 1; raced.set(x, n); maxRaced = Math.max(maxRaced, n); } return Promise.race(arr); };
+  } });
+  const st = fakeClient({}), TG = await load(st, { Promise: P });
+  const ac = new AbortController(), sig = ac.signal;
+  let live = 0, maxLive = 0;
+  const add = sig.addEventListener.bind(sig), rm = sig.removeEventListener.bind(sig), fns = new Set();
+  sig.addEventListener = (type, fn, o) => { if (type === 'abort' && !fns.has(fn)) { fns.add(fn); live++; maxLive = Math.max(maxLive, live); } return add(type, fn, o); };
+  sig.removeEventListener = (type, fn, o) => { if (type === 'abort' && fns.delete(fn)) live--; return rm(type, fn, o); };
+  const s = TG.source(item(4)).stream(0, sig, () => Promise.resolve());
+  for (let i = 0; i < 300; i++) {
+    const p = s.iter.next();
+    await tick();
+    st.gates.shift().resolve(new Uint8Array(8));
+    assert.equal((await p).value.length, 8);
+  }
+  assert.ok(maxRaced <= 1, '同一个 promise 被拿去 race 了 ' + maxRaced + ' 次（一直不结束的那个每块挂一个回调，老 V8 留着每块的数据）');
+  assert.ok(live <= 1 && maxLive <= 2, 'abort 监听越挂越多：现在 ' + live + ' 个，最多 ' + maxLive + ' 个');
+  const pending = s.iter.next();
+  await tick();
+  ac.abort();
+  assert.equal((await pending.then(() => null, (e) => e)).name, 'AbortError');
+  assert.equal(live, 0, 'abort 之后还挂着 ' + live + ' 个监听');
 });
 
 await t('abort 时正卡在 throttle 里（播放器的 gate 等着）：放行之后也不再要块', async () => {

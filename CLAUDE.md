@@ -85,7 +85,7 @@ node test/peer-clash.mjs                         # 改 tg.js 的 again / login�
 node test/recover-dc.mjs                         # 改 tg.js 数据源的 recover、mtcute 版本之后（deploy / release 卡着）
 node test/other-dc.mjs                           # 改 tg.js 的 again / guard 碰上会话没了的处理之后
 node test/head-kick.mjs                          # 改 player.js 的 readRange 之后：读头的请求踢得动（deploy / release 卡着）
-node test/stream-cancel.mjs                      # 改 tg.js 的下载取消（cut / hold）、onBroken（含主 DC 下载卡死的 soft）之后（deploy / release 卡着）
+node test/stream-cancel.mjs                      # 改 tg.js 的下载取消（cut / hold / nextOr，含「不反复 race 同一个 promise」）、onBroken（含主 DC 下载卡死的 soft）之后（deploy / release 卡着）
 node test/deque.mjs                              # mtcute 的请求队列改之前 / 之后对拍（build/fix-deps.mjs；deploy / release 卡着，bundle.sh 查包）
 node test/apikey.mjs                             # 改 apikey.js、填写页、登录出错的处理之后（UILANG=en 英文）
 zsh tools/deploy.sh --diag                       # 诊断日志在电视上走一遍（7 步，1 分钟）；先开 PORT=8096 node ../bilibili-tizen/tools/diag-local.mjs
@@ -137,12 +137,14 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   **暂停着、手上有起点那一帧也算出画面**；**moov 在开头的从头放也跳开头空档**（`cleared`）；**跳转的等待不算卡顿**（`stuckSeek`）。下载停了的第 1 步**探一下**
   （tg.js 的 `probe`：`upload.getFile` 4KB、`floodSleepThreshold: 0`，不给 mtcute `timeout`），**Telegram 让等（FLOOD_(PREMIUM_)WAIT）就等完再接着下**、不升级（`flood`，最多 5 分钟）；
   自救一步之后 20 秒里出画面的看门狗不放弃（`graceUntil`）；**新的文件引用也马上过期连着 3 次**说清楚、不再试（`refDead`）。
-  **不给 mtcute `abortSignal`**（它取消排着的请求会弄坏 `@fuman/utils` 的 Deque，安装包里 `build/fix-deps.mjs` 打包前改掉了），取消在 tg.js 里做（`cut` / `hold`）；
+  **不给 mtcute `abortSignal`**（它取消排着的请求会弄坏 `@fuman/utils` 的 Deque，安装包里 `build/fix-deps.mjs` 打包前改掉了），取消在 tg.js 里做（`cut` / `hold`），
+  **每块自己挂 abort 监听、到了就摘，不拿一直不结束的 promise 去 race**（`nextOr`：老 V8 把每块 512KB 都留在那个 promise 上，1.2.20–1.3.3 老电视一条下载下到 400–900MB
+  就内存耗尽、页面冻住、在前台没了 —— issue #10 真正的原因，12-21）；状态行带「内存剩 N MB」「JS 堆」（`memNote`）；
   客户端还是坏了（重建 DC 没成、「Connection destroyed」连着来）就重新加载、回来接着放（`TG.onBroken`）。AAC 的采样率认 ASC 的；48 kHz 以上的 AAC 解不了按电视记下。
   `fatal` 之后计时器都停（`sess.dead`），读 `buffered` 走 `sbBuffered()`。
   **「没走」看离上次走到的地方超过 0.25 秒没有**（`MOVE` / `anchorT`，不比 currentTime 一模一样：停住时它还在一点点变，12-13 HA8P 停了两分半没被认出来）；
   **数据在、播放头不走 10 秒 / SourceBuffer 一直在忙 15 秒 = 电视的播放管线卡住了**，报 cause `stuck`，app.js 换新的 MediaSource 原样重开（`tryFresh`，五分钟一次，
-  issue #10：TU7000 停在「缓冲中… 0.0 MB/s」、遥控器只剩 Exit 管用）；停了 3 秒先记一行、存日志、标上「画面停住了」。→ [docs/播放引擎.md](docs/播放引擎.md)
+  12-13 HA8P 那种计时器照跑、数据在的停住；issue #10 起初当成这个，其实是上面的内存）；停了 3 秒先记一行、存日志、标上「画面停住了」。→ [docs/播放引擎.md](docs/播放引擎.md)
 - **电视解不了的音频**：DTS、TrueHD、ALAC，还有**嘴上说认的 FLAC**（MSE、`<audio>` 都不解）。视频里的 FLAC 音轨当放不了；
   音乐里的 FLAC 用 flac.js 软件解成 WAV（`<audio>` 不收的大 WAV 改用 Web Audio 放，`pcmPlayer`；真的 .wav 文件也先读 PCM，12-20）；音乐里的 ALAC 下的时候看 moov 认出来、说清楚、跳下一首。
   **Tizen 10 / 6.0 / 5.5 有的 `<audio>` 连 MP3 / M4A 都不收**（error 4）：改用 `decodeAudioData` 整首解开、Web Audio 放（`bufPlayer`），8 分钟以上不解（内存）。→ [docs/音乐.md](docs/音乐.md)
@@ -175,8 +177,9 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   （12-18 TMPJ 第一次真触发，**没救回来**：重新加载之后照样 0 字节）；下载停了的时候是不是 Telegram 在限速（日志「探测：FLOOD_PREMIUM_WAIT_…」/「mtcute：upload.getFile 碰上 Telegram 让等」）；
   换人扫码之后文件引用一直过期是不是别的 DC 的旧授权（日志「DC4 上的授权和主连接…是不是同一个人」）；非 1 倍速时的声音（日志看不出，要听）；
   真遥控器上四色点那颗键（日志「按 Extra」还是「按 ColorF0Red」）；倍速下冻住改回 1 倍之后还崩不崩（issue #9：「页面冻了 N 秒，播放速度是…」之后
-  有没有「上次在前台的时候没了」）；遥控器 Exit 键走不走 `pagehide` / `visibilitychange`（走的话「上次在前台的时候没了」只剩崩掉）；画面停住时换新的 MediaSource 救不救得回来、按键回不回来
-  （issue #10：「电视的播放管线卡住了，换一个新的…」之后有没有「重开 到画面」、有没有「上次放片子时画面停住了」的上传）。看到这些的日志再划掉。
+  有没有「上次在前台的时候没了」）；遥控器 Exit 键走不走 `pagehide` / `visibilitychange`（走的话「上次在前台的时候没了」只剩崩掉）；画面停住时换新的 MediaSource 救不救得回来
+  （「电视的播放管线卡住了，换一个新的…」之后有没有「重开 到画面」、有没有「上次放片子时画面停住了」的上传）；1.3.4 之后老电视一条下载过不过得了 1GB
+  （issue #10：7YCY-SWRE、BGX6-Z9WY 的状态行「内存剩」稳不稳、还有没有「上次在前台的时候没了」）。看到这些的日志再划掉。
   12-20 划掉的：「字节又来了」（重建非主 DC 之后 4–14 秒回来过六次，也有重建了还不回来的）；暂停久了再放不走（1.2.21 以后没再出现，待机一夜接着放也走了）；换音轨重开停在原处。
 
 ## 专题（docs/）
