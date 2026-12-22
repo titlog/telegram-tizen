@@ -59,6 +59,22 @@ var Player = (function () {
     /* 显示给用户的话（i18n.js）；node 里的离线测试没有 I18n，原样用中文 */
     var tx = typeof I18n !== "undefined" ? I18n.t : function (s) { var a = arguments; return String(s).replace(/\{(\d)\}/g, function (m, i) { return a[+i + 1]; }); };
 
+    /* 开头空档该跳到哪：ranges 是两条轨缓冲的交集（[[开头, 结尾], …]，按时间排好），ct 是播放头。第一段长过半秒的缓冲在播放头后面、
+     * 6 秒以内，就跳到它开头；前面不到半秒的碎段不算。不用跳返回 -1。
+     * 12-20 3PA8-DSAW（Tizen 9）一部 1 分钟的 1080p HEVC：视频轨 [0.038-0.058] [0.518-60.036]，开头一段 0.02 秒、接着空 0.46 秒，
+     * 以前只看第一段（不到半秒不跳），readyState 停在 1、「90 秒没出画面」（2026-12-22） */
+    function startGap(ranges, ct) {
+        for (var i = 0; i < ranges.length; i++) {
+            var s = ranges[i][0], e = ranges[i][1];
+            if (e - s <= 0.5) { continue; }
+            return s > ct + 0.001 && s - ct < 6 ? s : -1;
+        }
+        return -1;
+    }
+    /* 开头有多少个字节是 0：12-21 PTZ8-66V9（Tizen 10）一部 139MB 的 .mkv 开头 16 字节全是 0，不是 MKV 也不是 MP4，当成 MP4 读出
+     * 「大小 0 = 一直到文件尾」的盒子，说「No moov: the media data runs to the end of the file」，观众 7 分钟里又试了 5 次（2026-12-22） */
+    function zeroRun(a) { var n = 0; while (n < a.length && a[n] === 0) { n++; } return n; }
+
     /* 下载来的字节：按文件偏移排好的一串块。每次换读的位置就清空。 */
     function Win() { this.chunks = []; this.startOff = 0; this.endOff = 0; this.total = 0; }
     Win.prototype.reset = function (at) { this.chunks = []; this.startOff = this.endOff = at; this.total = 0; };
@@ -635,6 +651,13 @@ var Player = (function () {
                 function step() {
                     var win = main.win;
                     if (!head16 && win.startOff === 0 && win.has(0, Math.min(16, sess.source.size))) { head16 = hexHead(win.read(0, Math.min(16, sess.source.size))); }
+                    /* 开头全是 0（见 zeroRun）：MP4、MKV、TS 都不会这样开头，文件坏了。记下 0 一直到哪（窗口里有多少看多少），说清楚、不当出事 */
+                    if (pos === 0 && win.startOff === 0 && sess.source.size >= 16 && win.has(0, 16) && zeroRun(win.read(0, 16)) === 16) {
+                        var zn = zeroRun(win.read(0, win.endOff));
+                        R((zn < win.endOff ? "文件开头 " + zn + " 字节全是 0" : "文件开头读到的 " + mb(zn) + " 全是 0（后面的还没读）") + "，不是 MP4 也不是 MKV：文件坏了；文件 " + sess.source.size + " 字节");
+                        reject(knownErr(tx("这个文件坏了：开头是空的（全是 0）")));
+                        return false;
+                    }
                     /* 开头是 EBML 魔数：MKV / WebM，交给 mkv.js（这一块已经在窗口里了，Mkv.readHead 先从这读） */
                     if (pos === 0 && win.has(0, 4) && typeof Mkv !== "undefined" && Mkv.sniff(win.read(0, 4))) {
                         main.onChunk = function () { return false; };
@@ -1204,13 +1227,15 @@ var Player = (function () {
                     else { video.play().catch(function (e) { R("play() " + errStr(e)); }); }
                 }
                 /* 开头的空档：两条轨的缓冲（交集）从播放头后面一点才开始，readyState 到不了 2、永远不出画面（三星的 MSE 不跨空档；
-                 * 播放中的 monitor 会跳，这时还没有 monitor）。交集攒够半秒再跳，一次跳到它开头 */
+                 * 播放中的 monitor 会跳，这时还没有 monitor）。交集攒够半秒再跳，一次跳到它开头；前面不到半秒的碎段跳过（startGap） */
                 if (!started && sess.cleared && video.readyState < 2) {
-                    var b = video.buffered, ct = video.currentTime;
-                    if (b.length && b.start(0) > ct + 0.001 && b.start(0) - ct < 6 && b.end(0) - b.start(0) > 0.5) {
-                        R("开头空档 " + ct.toFixed(3) + " → " + b.start(0).toFixed(3) + "，跳过去（各轨 " + api.debug() + "）");
-                        if (sess.seekAt) { sess.seekAt.to = b.start(0); }
-                        video.currentTime = b.start(0) + 0.001;
+                    var b = video.buffered, ct = video.currentTime, rs = [];
+                    for (var bi = 0; bi < b.length; bi++) { rs.push([b.start(bi), b.end(bi)]); }
+                    var gapTo = startGap(rs, ct);
+                    if (gapTo >= 0) {
+                        R("开头空档 " + ct.toFixed(3) + " → " + gapTo.toFixed(3) + "，跳过去（各轨 " + api.debug() + "）");
+                        if (sess.seekAt) { sess.seekAt.to = gapTo; }
+                        video.currentTime = gapTo + 0.001;
                     }
                 }
                 var base = sess.seekAt ? sess.seekAt.to : 0, ct = video.currentTime;
@@ -1260,7 +1285,13 @@ var Player = (function () {
                       "，各轨 " + api.debug() + "，收了 " + mb(sess.bytes) + "，最后一个字节 " + Math.round((performance.now() - (sess.lastByteAt || sess.t0)) / 1000) + " 秒前，" +
                       "队列 " + sess.tracks.map(function (T) { return T.tr.kind + " " + T.q.length + " 段"; }).join(" / ") + (sess.fmt === "mkv" ? "，起点 " + sess.startTo : "") + decoded() + scene(sess));
                     noteDc(sess);
-                    state("error", tx("90 秒没出画面"));
+                    /* 数据都到了、电视的播放器就是不开始（2026-12-22）：12-22 BBGG-4PAP（Tizen 8）放完一部 1.1GB 之后，每部都是两条轨在播放头这里
+                     * 缓冲着 70–85 秒、readyState 一直 1，换片子、重开应用两次都一样（半小时前放得好好的那部也是），观众 25 分钟里试了 7 次；
+                     * 11-28 DWYC-QATX（Tizen 10）也这样过一回，重试一次好了。应用这边救不回来（每部本来就是新的 MediaSource），
+                     * 「90 秒没出画面」又像是网慢：说清楚数据到了、让他再试一次，不行就拔电源重启电视 */
+                    var hv = video.readyState < 2 ? haveAt(sess, video.currentTime) : 0;
+                    if (hv >= 10) { R("各轨在播放头这里都有 " + Math.round(hv) + " 秒缓冲：数据都到了，是电视的播放器没开始放"); }
+                    state("error", hv >= 10 ? tx("片子的数据都到了，可电视的播放器一直没开始放。再试一次；还不行的话，拔掉电视电源等 30 秒再开") : tx("90 秒没出画面"));
                     reject(new Error("timeout"));
                 }
             }, 20);
@@ -1597,5 +1628,5 @@ var Player = (function () {
         return api;
     }
 
-    return { create: create, CH: CH, readRange: readRange, learnAacRate: learnAacRate };
+    return { create: create, CH: CH, readRange: readRange, learnAacRate: learnAacRate, startGap: startGap, zeroRun: zeroRun };
 })();

@@ -42,6 +42,10 @@
  *             要报不带 cause 的错（照常放不了）
  *   prepause=1  出画面之前按两下确认（接着放、暂停）：停在暂停上、手上有第一帧，要算出画面（「到画面 …暂停着」），不能等到 90 秒说没出画面
  *             （12-19 96BY-Q3Z7，2026-12-20）；之后再按一下要走起来
+ *   nostart=1  电视的播放器不开始（readyState 最多报 1，数据照常进）：约 95 秒后要报「片子的数据都到了，可电视的播放器一直没开始放…」，
+ *             不是「90 秒没出画面」（12-22 BBGG-4PAP）
+ *   开头全是 0 的文件：f=media/z_zerohead.mkv（node test/gen-extras.mjs，一部 MKV 开头 600KB 改成 0）：要「open 失败 这个文件坏了…（known）」
+ *             和一行「文件开头 … 全是 0」（12-21 PTZ8-66V9）
  *   没有 moov 的文件：f=media/n_nomoov.mp4（python3 -c 生成：ftyp 24 + free 8 + 64KB 的 mdat，见 CLAUDE.md 的测试那节）：
  *             要有一行「读到文件尾也没找到 moov：顶层盒子 …」（12-11 gewgesy7） */
 var q = new URLSearchParams(location.search);
@@ -183,6 +187,17 @@ async function waitLanded(target, near, ms, from) {
         var errState = states.filter(function (x) { return /^error/.test(x); })[0] || "";
         R("RESULT 放着的时候" + (ffms ? "冻了 " + ffms + "ms 之后" : "（没冻）") + "解码出错：" + (gotErr ? errState : "60 秒没出错") + "，" +
           (/#stale$/.test(errState) ? "cause stale（app.js 会原样重开）" : "没有 cause stale") + "，「放着的时候解码出错」" + since(tff, /^放着的时候解码出错/) + " 行");
+        R("DONE");
+        return;
+    }
+    if (q.get("nostart")) {
+        /* 电视的播放器就是不开始：readyState 最多报 1（12-22 BBGG-4PAP，数据都到了、readyState 一直 1）。90 秒后要说「片子的数据都到了…」，
+         * 不是「90 秒没出画面」（约 95 秒） */
+        var rsDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "readyState");
+        Object.defineProperty(video, "readyState", { get: function () { return Math.min(1, rsDesc.get.call(this)); } });
+        var nr = await p.open(src0, opts).then(function () { return "出画面了（✗）"; }, function (e) { return "rej:" + e.message; });
+        var nes = states.filter(function (x) { return /^error/.test(x); })[0] || "";
+        R("RESULT 播放器不开始：" + Math.round((performance.now() - t0) / 1000) + " 秒后 " + nr + "，" + nes + "，「数据都到了」" + since(0, /数据都到了/) + " 行");
         R("DONE");
         return;
     }

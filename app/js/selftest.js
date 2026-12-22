@@ -576,6 +576,8 @@
             await localPlay("p_gap1s.mp4", "moov 在开头、视频晚 1 秒开始的放起来", { gap: true });
             await localPlay("ui/noaudio.mp4", "没有声音轨、画面超出这台电视 → 直接说清楚、不当出事", { corrupt: "video", tooBig: true });
             await localPlay("b_h264_moovend.mp4", "出画面之前按两下确认（停在暂停上）→ 算出画面，再按一下走起来", { prepause: true });
+            /* 12-22 加的：开头全是 0 的文件（12-21 PTZ8-66V9，生成：node test/gen-extras.mjs）—— 以前说「No moov…」、当出事传 */
+            await localPlay("z_zerohead.mkv", "开头全是 0 的文件 → 说清楚文件坏了、不当出事", { refuse: /坏了|damaged|dañado|danificado/ });
             await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测往后跳、放着的时候冻过）", { seeks: 2, midFreeze: true });
             /* 画面停住、数据都在（issue #10，12-20）：换一个新的 MediaSource 原样重开。上一部用掉了这部片子五分钟一次的原样重开，重新打开一次就清了 */
             await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测画面停住）", { stuck: true });

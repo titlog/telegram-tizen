@@ -294,9 +294,12 @@ var I18n = (function () {
         "{0} kHz 的 AAC 这台电视解不了": "This TV can't decode {0} kHz AAC",
         "这部片子的声音电视解不了，没声音放": "The TV can't decode this video's sound — playing without sound",
         "90 秒没出画面": "No picture after 90 seconds",
+        "片子的数据都到了，可电视的播放器一直没开始放。再试一次；还不行的话，拔掉电视电源等 30 秒再开":
+            "The video's data has arrived, but the TV's player never started. Try again; if it still won't play, unplug the TV for 30 seconds and turn it back on",
         "播放器出错": "Player error",
         "没读够（{0}/{1}）": "Short read ({0}/{1})",
         "mdat 一直到文件尾，没有 moov": "No moov: the media data runs to the end of the file",
+        "这个文件坏了：开头是空的（全是 0）": "This file is damaged: its beginning is empty (all zeros)",
         "已经是分段 MP4（fragmented），还不支持": "Fragmented MP4 isn't supported yet",
         "不认识的文件格式（不是 MP4 也不是 MKV）": "Unknown file format (neither MP4 nor MKV)",
         "下载停了：{0} 秒一个字节都没收到，重连过也一样。检查一下网络，退出来再放一次":

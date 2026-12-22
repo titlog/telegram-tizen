@@ -9,7 +9,9 @@
  *   （ffmpeg 不管源是多少都写 48000，别的封装器照源写）。Chromium 的 MP4 解析器要它和条目里的 48000 一样，不然「Opus AudioSampleEntry
  *   sample rate mismatches …」整段拒收（12-15 一台 Tizen 9）。mp4.js 的 isoAudio、mkv.js 的 opusEntry 要改成 48000。
  * - test/media/p_gap1s.mp4（2026-12-20）：moov 在开头，视频比音频晚 1 秒开始（-itsoffset 1，ffmpeg 写一段 1 秒的空编辑）。
- *   12-19 8YGN-VDFS（Tizen 8）一部这样的片子：视频从 1.001 秒、音频从 0，播放头停在 0、90 秒没画面（player.js 的 cleared）。 */
+ *   12-19 8YGN-VDFS（Tizen 8）一部这样的片子：视频从 1.001 秒、音频从 0，播放头停在 0、90 秒没画面（player.js 的 cleared）。
+ * - test/media/z_zerohead.mkv（2026-12-22）：一部 30 秒的 MKV，开头 600KB 改成 0（像没下完的种子文件发上来的）。12-21 PTZ8-66V9（Tizen 10）
+ *   一部 139MB 的 .mkv 开头全是 0，以前说「No moov: the media data runs to the end of the file」；要说「这个文件坏了」、不当出事。 */
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -91,4 +93,10 @@ fs.writeFileSync(out4, k);
 /* 4. moov 在开头、视频晚 1 秒 */
 ff(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=13', '-itsoffset', '1', '-f', 'lavfi', '-i', 'testsrc=duration=12:size=640x360:rate=25',
     '-map', '1:v', '-map', '0:a', '-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', M + 'p_gap1s.mp4']);
-console.log('写好了 test/media/i_hevc_clap.mov、j_aac96k.mp4、o_opus441.mp4、mkv/o_opus441.mkv、p_gap1s.mp4');
+/* 5. 开头 600KB 是 0 的 MKV */
+ff(['-f', 'lavfi', '-i', 'testsrc=duration=30:size=1280x720:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=30',
+    '-c:v', 'libx264', '-g', '25', '-b:v', '1M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', M + 'z_zerohead.mkv']);
+const z = fs.readFileSync(M + 'z_zerohead.mkv');
+z.fill(0, 0, 600 * 1024);
+fs.writeFileSync(M + 'z_zerohead.mkv', z);
+console.log('写好了 test/media/i_hevc_clap.mov、j_aac96k.mp4、o_opus441.mp4、mkv/o_opus441.mkv、p_gap1s.mp4、z_zerohead.mkv');
