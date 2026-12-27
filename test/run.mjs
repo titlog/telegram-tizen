@@ -17,7 +17,7 @@ for (const arg of process.argv.slice(2)) {
   console.log('== ' + arg);
   const page = await browser.newPage();
   await new Promise(async (resolve) => {
-    const timer = setTimeout(() => { console.log('  超时'); resolve(); }, 120000);
+    const timer = setTimeout(() => { console.log("  超时"); resolve(); }, 180000);
     page.on('console', m => {
       const t = m.text();
       if (!t.startsWith('P: ')) return;

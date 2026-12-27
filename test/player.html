@@ -42,6 +42,8 @@
  *             要报不带 cause 的错（照常放不了）
  *   prepause=1  出画面之前按两下确认（接着放、暂停）：停在暂停上、手上有第一帧，要算出画面（「到画面 …暂停着」），不能等到 90 秒说没出画面
  *             （12-19 96BY-Q3Z7，2026-12-20）；之后再按一下要走起来
+ *   swap=N    整部片刚取完、还在等 SourceBuffer 排空的那 300ms 里关掉、马上放下一部，来回 N 次：每次都要出画面。以前 finish() 看的是
+ *             全局的会话，换片后把下一部的 MediaSource 结束掉了，code=4（2026-12-27）。用短的：f=media/ui/ep1.mp4&swap=80
  *   nostart=1  电视的播放器不开始（readyState 最多报 1，数据照常进）：约 95 秒后要报「片子的数据都到了，可电视的播放器一直没开始放…」，
  *             不是「90 秒没出画面」（12-22 BBGG-4PAP）
  *   开头全是 0 的文件：f=media/z_zerohead.mkv（node test/gen-extras.mjs，一部 MKV 开头 600KB 改成 0）：要「open 失败 这个文件坏了…（known）」
@@ -140,6 +142,18 @@ async function waitLanded(target, near, ms, from) {
         video.addEventListener("playing", function () { var until = performance.now() + +q.get("seekjank"); while (performance.now() < until) {} });
     }
     var opts = { startAt: +(q.get("start") || 0) };
+    if (q.get("swap")) {
+        var shownN = 0, bad = [], N = +q.get("swap");
+        for (var si = 0; si < N; si++) {
+            var ok1 = await Promise.race([p.open(httpSource(url, size), {}).then(function () { return true; }, function (e) { bad.push(si + " " + e.message); return false; }), sleep(8000).then(function () { return false; })]);
+            if (ok1) { shownN++; }
+            await sleep(si % 8 * 40);
+            p.close();
+        }
+        R("RESULT 换片 " + N + " 次，出画面 " + shownN + " 次" + (shownN === N ? "" : " ✗ " + bad.join("；").slice(0, 200)) + "，js 错误 " + errs);
+        R("DONE");
+        return;
+    }
     if (q.get("fragmax")) { opts.fragMax = +q.get("fragmax") * 1048576; }
     if (q.get("hint")) { opts.durationHint = +q.get("hint"); }
     if (q.get("corrupt")) {

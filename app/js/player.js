@@ -466,12 +466,15 @@ var Player = (function () {
 
         function finish() {
             if (S.done) { return; }
+            /* 认准是哪一部（2026-12-27）：等着排空的这 300ms 里换了片，全局的 S 就是下一部了 —— 它的轨道还没建、「不忙」，
+             * 于是把下一部的 MediaSource 给结束掉，一打开就是 code=4。做 pikpak-tizen 的桌面测试时撞上 */
+            var sess = S;
             var wait = function () {
-                if (!S || S.done) { return; }
-                var busy = S.tracks.some(function (T) { return T.q.length || (T.sb && T.sb.updating); });
+                if (S !== sess || sess.done) { return; }
+                var busy = sess.tracks.some(function (T) { return T.q.length || (T.sb && T.sb.updating); });
                 if (busy) { setTimeout(wait, 300); return; }
-                S.done = true;
-                try { if (S.ms.readyState === "open") { S.ms.endOfStream(); } } catch (e) {}
+                sess.done = true;
+                try { if (sess.ms.readyState === "open") { sess.ms.endOfStream(); } } catch (e) {}
                 R("整部片取完了");
             };
             wait();
