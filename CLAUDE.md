@@ -99,6 +99,7 @@ zsh tools/deploy.sh --samples                    # README「拿什么试」那�
                                                  # 12-20 加的：输入采样率 44100 的 Opus 带声音放、moov 在开头视频晚 1 秒、没声音轨的画面超出电视、出画面之前按了暂停、
                                                  # 往后跳两次不算卡顿、放着的时候冻过之后解码出错原样重开、2 倍时页面冻住改回 1 倍、画面停住（数据都在）换新的播放器重开，
                                                  # 12-22 加的：开头全是 0 的文件说清楚坏了（60 步，约 9 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
+zsh tools/deploy.sh --fit                        # 画面（issue #14）：21:9 / 4:3 测试片各换五种画面、每种 10 秒，按遥控器确认才开始，要人在电视前看；顺带打开「来源栏显示哪些」；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --forward                    # 转发在真账号上走一遍：红键列表、返回取消、转进收藏夹、收藏夹在来源里、再删掉、放片子时按（10 步，1 分钟）
 zsh tools/deploy.sh --legacy                     # 在这台（有 BigInt 的）电视上强制用老电视那份 mtcute：正常那份、老那份各放同一部片子对照
 zsh tools/deploy.sh --music                      # 音乐在电视上走一遍：MP3 → FLAC（软件解）→ M4A，换歌、快进、返回接着放，<audio> 不收的 WAV / .wav 文件 / MP3 / M4A 改用 Web Audio（16 步）；先开 RATE=0 LAT=0 node test/serve.mjs
@@ -106,9 +107,9 @@ TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下�
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1 / &flood=N）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / ?freezefatal= / ?prepause=1 / ?seekjank=（配 LAT=1500）/ ?nostart=1 / n_nomoov.mp4 / p_gap1s.mp4 / o_opus441.mp4 / z_zerohead.mkv，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / show / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
 ```
-**自测构建（--diag / --loginexpiry / --samples / --music / --forward / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
+**自测构建（--diag / --loginexpiry / --samples / --music / --forward / --fit / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
 ## 改代码之前要知道的
 
@@ -155,10 +156,12 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
 - **`video.src`（三星自己的播放器）放网上的 MP4 不可靠**：网页链接里的 MP4 走播放引擎（`Web.httpSource`）。音频做成 blob 给 `<audio>` 是好的。
   → [docs/网页链接.md](docs/网页链接.md)
 - **遥控器**：长按确认 650ms 开菜单，按住时的自动重复不算新的一下；在卡片上按确认进播放器 / 音乐画面，那一下的重复和松开也落在里面，
-  等松开过一次才认确认键（`S.enterArmed`）。菜单最上面是**播放速度**（0.5–2 倍，左右键调；所有片子共用、每个账号记一份、重开还是它，issue #7）；
+  等松开过一次才认确认键（`S.enterArmed`）。菜单最上面是**播放速度**（0.5–2 倍，左右键调；所有片子共用、每个账号记一份、重开还是它，issue #7），
+  下面一行**画面**（原样 / 放大铺满 / 拉伸，同样共用、记住；放大铺满 = `<video>` 的框按比例摆大居中、`fill`，字幕不动，issue #14）；
   **倍速下页面冻住（在前台、计时器 5 秒以上没跑）这部片子改回 1 倍**、说一声，存的不动、下一部照旧（`freezeAtRate`，issue #9）。
   **红键 / Extra（四色点那颗）转发**（网格、播放器、放歌时，菜单最后一行也是；列收藏夹和能发的群 / 频道，私聊不列；按确认之后吞掉确认键直到松开，issue #8）。
-  **CSS 滤镜在电视上很贵**，模糊用小图拉伸。→ [docs/界面.md](docs/界面.md)
+  **CSS 滤镜在电视上很贵**，模糊用小图拉伸。**设置第一项「来源栏显示哪些」**（issue #14，每个账号一份）：去掉勾的不在来源栏、搜索结果、
+  播放记录、转发列表里，「以后新出现的：不显示」= 只显示打了勾的；**往来源栏放东西走 `setRail`，列片子的地方过 `itemShown`**。→ [docs/界面.md](docs/界面.md)
 - **界面文字**：写中文、套 `T()`（app.js）/ `tx()`（别的文件），英文在 i18n.js，**西语、葡语在 lang-es.js / lang-pt.js，加一句三张表都加**；
   `test/i18n.mjs` 卡着。**界面语言没手动选过就跟系统语言、什么都不存**
   （1.2.9 以前外国新用户第二次打开会变中文；被那样存成 zh 的一次性改回 en，`tg.lang.fix1`）。菜单里选的另记 `tg.lang.menu`：**装的安装包比 1.2.9 老、
@@ -184,7 +187,8 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   有没有「上次在前台的时候没了」）；遥控器 Exit 键走不走 `pagehide` / `visibilitychange`（走的话「上次在前台的时候没了」只剩崩掉）；画面停住时换新的 MediaSource 救不救得回来
   （「电视的播放管线卡住了，换一个新的…」之后有没有「重开 到画面」、有没有「上次放片子时画面停住了」的上传）；issue #10 那两台（7YCY-SWRE、BGX6-Z9WY）1.3.4 之后
   状态行「内存剩」稳不稳、还有没有「上次在前台的时候没了」（别的老电视 12-22 看到稳了：BBGG Tizen 8 一条 750MB、HXXC / J9G7 Tizen 6.0 的「JS 堆」不涨）；
-  「数据都到了、播放器没开始放」拔电源重启电视好不好（12-22 BBGG 换片、重开应用都不行）。看到这些的日志再划掉。
+  「数据都到了、播放器没开始放」拔电源重启电视好不好（12-22 BBGG 换片、重开应用都不行）；画面「放大铺满」（框比屏幕大）在电视上看着对不对
+  （`--fit` 12-27 没人看：框的数值对、一直在放，画面没人看过；要人在电视前跑一次 `--fit`）。看到这些的日志再划掉。
   12-20 划掉的：「字节又来了」（重建非主 DC 之后 4–14 秒回来过六次，也有重建了还不回来的）；暂停久了再放不走（1.2.21 以后没再出现，待机一夜接着放也走了）；换音轨重开停在原处。
 
 ## 专题（docs/）

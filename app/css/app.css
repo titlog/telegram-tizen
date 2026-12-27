@@ -185,6 +185,23 @@ video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; back
 #fwd .ai.dis { color: #8b939b; }
 #fwd .foot { font-size: 24px; color: #6f7780; margin-top: 24px; }
 
+/* 来源栏显示哪些（issue #14）：和转发列表一个样子，前面一列勾，第一行是「以后新出现的」，列表长了跟着光标滚（app.js 的 drawShow，一屏 7 行） */
+#show { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #0a0d10; display: none; }   /* 从设置里进来，盖在设置上：不透（透出来的设置页乱）*/
+#show.on { display: block; }
+#show .box { position: absolute; left: 460px; top: 110px; width: 1000px; }
+#show .h { font-size: 56px; margin-bottom: 16px; }
+#show .sub { font-size: 28px; line-height: 1.5; color: #8b939b; margin-bottom: 28px; }
+#show-wrap { height: 588px; overflow: hidden; }
+#show .ai { font-size: 36px; height: 84px; line-height: 84px; padding: 0 30px; border-radius: 10px; color: #d0d4d8;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#show .ai .ck { display: inline-block; width: 54px; color: #2aabee; }
+#show .ai .k { float: right; font-size: 26px; color: #6f7780; margin-left: 24px; }
+#show .ai.mode { color: #aeb4bb; font-size: 32px; }
+#show .ai.focus { background: #2aabee; color: #fff; }
+#show .ai.focus .ck, #show .ai.focus .k { color: #dff1fb; }
+#show .ai.dis { color: #8b939b; }
+#show .foot { font-size: 24px; color: #6f7780; margin-top: 24px; }
+
 /* 设置：和账号页一个样子，下面两行状态 */
 #opts { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(10, 13, 16, 0.96); display: none; }
 #opts.on { display: block; }

@@ -69,6 +69,11 @@ addExtra('a_h264_fast.mp4', { title: '没数据 测试', fileName: 'nodata.mp4',
 /* 画面停住（ONLY=stuck）：60 秒的两部，各有各的进度（短的那几部前面几段放过，会从快到结尾的地方接着放） */
 addExtra('a_h264_fast.mp4', { title: '停住 测试', fileName: 'stuck.mp4', duration: 60, width: 1280, height: 720 });
 addExtra('a_h264_fast.mp4', { title: '在忙 测试', fileName: 'busy.mp4', duration: 60, width: 1280, height: 720 });
+/* 画面（ONLY=fit，issue #14）：21:9 和 4:3 的测试片，四边各一条色带（左红 右蓝 上绿 下黄）、中间一个圆、一个白块左右走。
+ * 生成：一帧底图 ffmpeg -f lavfi -i color=c=0x203040:s=WxH:d=1 -vf "geq=lum='if(lt(hypot(X-W/2,Y-H/2),R),200,…)'"（R = 高的 3/10），
+ * 再 -loop 1 -framerate 25 加 sine 声音 12 秒，drawbox 画色带和白块，libx264 + aac，-movflags +faststart → ui/wide.mp4（1920x816）、ui/four3.mp4（1440x1080） */
+addExtra('ui/wide.mp4', { title: '画面 宽银幕', fileName: 'wide.mp4', duration: 12, width: 1920, height: 816 });
+addExtra('ui/four3.mp4', { title: '画面 四比三', fileName: 'four3.mp4', duration: 12, width: 1440, height: 1080 });
 /* 来源开了内容保护的（ONLY=fwd）：按红键直接说不许转，不弹列表 */
 addExtra('ui/ep1.mp4', { title: '不许转发 测试', fileName: 'protected.mp4', duration: 12, msg: { id: 199, chat: { id: 9 }, raw: { noforwards: true } } });
 /* 放不了的：字幕文件冒充的 MP4（ONLY=report） */
@@ -305,8 +310,9 @@ const goto = async (pred) => {
   if (want < 0) { console.log('  ✗ 菜单里没有要找的那行'); return; }
   await key(want > cur ? 40 : 38, Math.abs(want - cur));
 };
-/* 字幕时间那一行（播放速度那行也是「← … →」，写的是 1.5x 这样） */
-const offsetRow = r => r.trim().endsWith('→') && !/\dx\b/.test(r);
+/* 字幕时间那一行（播放速度那行也是「← … →」，写的是 1.5x 这样；画面那行写的是原样 / 放大铺满 / 拉伸） */
+const FIT_RE = /← (原样|放大铺满|拉伸|Fit|Zoom to fill|Stretch) →/;
+const offsetRow = r => r.trim().endsWith('→') && !/\dx\b/.test(r) && !FIT_RE.test(r);
 /* 一段时间里字幕出现过哪些（取样那一刻可能正好在两句之间） */
 const subsSeen = async (ms) => { const seen = new Set(); const t0 = Date.now();
   while (Date.now() - t0 < ms) { for (const sel of ['#sub', '#subtop']) { const x = await txt(sel); if (x) seen.add(x); } await sleep(250); }
@@ -815,6 +821,135 @@ if (!process.env.ONLY || process.env.ONLY === 'fwd') {
 }
 
 /* ---------- 出错时提示到 GitHub 报（ONLY=report）：搜索出错、放不了、启动时连不上都带着码；设置页一直挂着码 ---------- */
+/* ---------- 画面（ONLY=fit；issue #14）：菜单里播放速度下面一行左右键换；放大铺满 = 框按片子比例摆大、居中；拉伸 = object-fit: fill；
+ * 换一部片子、重新加载都还是它；4:3 的放大铺满裁上下；改回原样 ---------- */
+if (!process.env.ONLY || process.env.ONLY === 'fit') {
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const fit = () => page.evaluate(() => { const v = document.getElementById('v'), r = v.getBoundingClientRect();
+    return { box: [r.left, r.top, r.width, r.height].map(Math.round).join(','), of: getComputedStyle(v).objectFit, st: window.__app.fit() }; });
+  const fitRow = async () => { await hold(13, 900); await sleep(300); await goto(r => FIT_RE.test(r)); await sleep(200); };
+  await search('画面 宽银幕'); await key(13); await sleep(3500);
+  await fitRow();
+  const rows = await menuRows();
+  const fi = rows.findIndex(r => FIT_RE.test(r));
+  ok(/^# (画面|Picture size)/.test(rows[fi - 1]) && /^> ← (原样|Fit) →/.test(rows[fi]) && /^# (播放速度|Playback speed)/.test(rows[0]), '菜单：播放速度下面是画面、原样，光标挪得上去：' + rows.slice(0, 5).join(' | '));
+  const f0 = await fit();
+  ok(f0.box === '0,0,1920,1080' && f0.of === 'contain', '原样：框是整屏、contain：' + JSON.stringify(f0));
+  await key(39); await sleep(300);
+  const zRow = (await menuRows())[fi];
+  await shot('64-fit-menu');
+  await key(13); await sleep(500);
+  const f1 = await fit();
+  ok(/放大铺满|Zoom/.test(zRow) && f1.box === '-310,0,2541,1080' && f1.of === 'fill', '宽银幕放大铺满：框 2541x1080 居中（左右各裁 310）、fill：' + JSON.stringify(f1) + '，那行「' + zRow.trim() + '」');
+  await shot('65-fit-zoom-wide');
+  await fitRow(); await key(39); await key(13); await sleep(500);
+  const f2 = await fit();
+  ok(f2.box === '0,0,1920,1080' && f2.of === 'fill' && await page.evaluate(() => Store.fit()) === 'fill', '拉伸：整屏、fill，存的 fill：' + JSON.stringify(f2));
+  await shot('66-fit-fill-wide');
+  await fitRow(); await key(39); await sleep(200);
+  ok(/^> ← (拉伸|Stretch) →/.test((await menuRows())[fi]), '往右到头停在拉伸');
+  await key(37, 1); await key(13); await sleep(300);
+  await key(10009); await sleep(800);
+  /* 换一部 4:3 的片子：还是放大铺满，裁上下 */
+  await search('画面 四比三'); await key(13); await sleep(3500);
+  const f3 = await fit();
+  ok(f3.box === '0,-180,1920,1440' && f3.of === 'fill', '换一部 4:3 的还是放大铺满：框 1920x1440、上下各裁 180：' + JSON.stringify(f3));
+  await shot('67-fit-zoom-43');
+  await key(10009); await sleep(800);
+  await page.reload(); await sleep(2500);
+  await search('画面 宽银幕'); await key(13); await sleep(3500);
+  const f4 = await fit();
+  ok(await page.evaluate(() => Store.fit()) === 'zoom' && f4.box === '-310,0,2541,1080', '重新加载之后记着放大铺满：' + JSON.stringify(f4));
+  /* 改回原样 */
+  await fitRow(); await key(37, 1); await key(13); await sleep(300);
+  const f5 = await fit();
+  ok(f5.box === '0,0,1920,1080' && f5.of === 'contain' && await page.evaluate(() => Store.fit()) === 'fit', '改回原样：' + JSON.stringify(f5));
+  const r = await ring();
+  ok(/画面 原样 → 放大铺满（片子 1920x816）/.test(r) && /画面 放大铺满 → 拉伸/.test(r), '日志有换画面那几行：' + r.split('\n').filter(l => /画面 /.test(l)).map(l => l.replace(/^.* app: /, '')).join(' / '));
+  await key(10009); await sleep(800);
+}
+
+/* ---------- 来源栏显示哪些（ONLY=show；issue #14）：设置第一项进去，去掉勾的不在来源栏、转发列表里；「以后新出现的：不显示」=
+ * 只显示打了勾的，搜索结果也只列它们里的；上次的来源藏起来了开机换一个；全藏了说清楚；改回来 ---------- */
+if (!process.env.ONLY || process.env.ONLY === 'show') {
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const rail = () => page.evaluate(() => [...document.querySelectorAll('#rail-list .src')].map(e => e.textContent));
+  const showRows = () => page.evaluate(() => [...document.querySelectorAll('#show .ai')].map(e => {
+    const ck = e.querySelector('.ck'), k = e.querySelector('.k');
+    return (e.classList.contains('focus') ? '> ' : e.classList.contains('dis') ? '- ' : '  ') + (ck ? (ck.textContent ? '[✓] ' : '[ ] ') : '') +
+      e.textContent.slice((ck ? ck.textContent.length : 0) + (k ? k.textContent.length : 0)) + (k ? ' (' + k.textContent + ')' : ''); }));
+  const showGoto = async (re) => { const rs = await showRows(), i = rs.findIndex(r => re.test(r)), c = rs.findIndex(r => r.startsWith('> ')); if (i !== c) await key(i > c ? 40 : 38, Math.abs(i - c)); await sleep(100); };
+  const toRailItem = async (re) => {
+    await key(37, 4); await key(40, 30);
+    for (let i = 0; i < 16 && !re.test(await txt('#rail-list .src.focus') || ''); i++) await key(38);
+    await key(13); await sleep(1200);
+  };
+  const openShowPanel = async () => { await toRailItem(/^(设置|Settings)/); await sleep(200); await key(13); await sleep(400); };
+  /* 先开一次那个长名字的频道：网页列表「示例站 收藏」是它里面发的 */
+  await key(10009); await sleep(300);
+  await toRailItem(/特别长的频道/);
+  const railBefore = await rail();
+  await openShowPanel();
+  const r0 = await showRows();
+  ok(await page.evaluate(() => window.__app.screen()) === 'show' && /^> (以后新出现的群和频道：显示|New groups and channels: show)/.test(r0[0]) && r0.filter(r => /\[✓\]/.test(r)).length === r0.length - 1 &&
+     r0.some(r => /视频分享群 \((群|group)\)/.test(r)) && r0.some(r => /示例站 收藏 \((网页|Web)\)/.test(r)), '设置第一项进来：第一行「以后新出现的：显示」，都打着勾：' + r0.join(' | '));
+  await shot('68-show-list');
+  await showGoto(/视频分享群/); await key(13); await sleep(200);
+  ok((await showRows()).some(r => /\[ \] 视频分享群/.test(r)), '视频分享群去掉勾');
+  await key(10009); await sleep(400);
+  ok(/（藏起来 1 个）|\(1 hidden\)/.test(await txt('#opts-list .ai')) && await page.evaluate(() => window.__app.screen()) === 'opts', '返回到设置，那一项写着藏起来 1 个：' + await txt('#opts-list .ai'));
+  await key(10009); await sleep(300);
+  const railHide = await rail();
+  ok(!railHide.some(x => /视频分享群/.test(x)) && railBefore.some(x => /视频分享群/.test(x)), '来源栏里没有视频分享群了：' + railHide.join(' | '));
+  /* 转发列表里也没有它 */
+  await key(39); await sleep(200);
+  await key(403); await sleep(900);
+  const fw = await page.evaluate(() => [...document.querySelectorAll('#fwd .ai')].map(e => e.textContent));
+  ok(fw.length > 3 && !fw.some(x => /视频分享群/.test(x)) && fw.some(x => /空的群/.test(x)), '转发列表里也没有视频分享群：' + fw.slice(0, 4).join(' | '));
+  await key(10009); await sleep(300);
+  /* 只显示打了勾的：现在显示着的照旧，再把除了长名字频道以外的去掉勾；搜索结果（片子在别的会话里）也不列 */
+  await openShowPanel();
+  await key(13); await sleep(200);
+  const r1 = await showRows();
+  ok(/^> (以后新出现的群和频道：不显示|New groups and channels: hide)/.test(r1[0]) && r1.some(r => /\[ \] 视频分享群/.test(r)) && r1.filter(r => /\[✓\]/.test(r)).length === r0.length - 2,
+     '换成「以后新出现的：不显示」，勾还是原样：' + r1.join(' | '));
+  for (const re of [/示例站 收藏/, /^ *\[✓\] Test/, /音乐频道/]) { await showGoto(re); await key(13); await sleep(150); }
+  const r2 = await showRows();
+  ok(r2.filter(r => /\[✓\]/.test(r)).length === 1 && r2.some(r => /\[✓\] .*特别长的频道/.test(r)), '只留长名字的频道：' + r2.join(' | '));
+  await shot('69-show-only');
+  await key(10009); await sleep(300);
+  ok(/（只显示 1 个）|\(only 1 shown\)/.test(await txt('#opts-list .ai')), '设置那一项写着只显示 1 个');
+  await key(10009); await sleep(300);
+  const railOnly = (await rail()).filter(x => !/^(搜索|播放记录|账号|设置|语言|Search|History|Account|Settings|Language)/.test(x));
+  ok(railOnly.length === 1 && /特别长的频道/.test(railOnly[0]), '来源栏只剩它：' + (await rail()).join(' | '));
+  await search('测试剧');
+  ok(!(await page.evaluate(() => document.querySelectorAll('.card').length)) && /藏起来的群和频道里的 \d+ 个不列/.test(await ring()), '搜索结果在别的会话里，不列：' + await txt('#empty'));
+  await shot('70-show-search');
+  /* 上次的来源藏起来了：开机开第一个显示的 */
+  await toRailItem(/特别长的频道/);
+  await page.evaluate(() => { const v = Store.srcShow(); v.ids = {}; v.ids[1] = 1; Store.setSrcShow(v); });
+  await page.reload(); await sleep(3000);
+  ok(/上次的来源藏起来了/.test(await ring()) && /视频分享群/.test(await txt('#src-title') || ''), '上次的来源藏起来了，开机开了第一个显示的：' + await txt('#src-title'));
+  /* 全藏了：说清楚 */
+  await openShowPanel();
+  await showGoto(/视频分享群/); await key(13); await sleep(200);
+  await key(10009); await sleep(300); await key(10009); await sleep(600);
+  ok(/都藏起来了|are hidden/.test(await txt('#empty')) && !(await page.evaluate(() => document.querySelectorAll('.card').length)), '全去掉勾：网格清空、说清楚：' + await txt('#empty'));
+  await shot('71-show-none');
+  /* 改回来：以后新出现的显示、全打勾 */
+  await openShowPanel();
+  await key(13); await sleep(200);
+  for (let i = 0; i < 8; i++) { const rs = await showRows(), j = rs.findIndex(r => /\[ \]/.test(r)); if (j < 0) break; await showGoto(new RegExp('^..' + rs[j].slice(2).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$')); await key(13); await sleep(150); }
+  const r3 = await showRows();
+  await key(10009); await sleep(300); await key(10009); await sleep(1500);
+  ok(/^..(以后新出现的群和频道：显示|New groups and channels: show)/.test(r3[0]) && !r3.some(r => /\[ \]/.test(r)) && (await rail()).some(x => /视频分享群/.test(x)) && (await page.evaluate(() => document.querySelectorAll('.card').length)) > 0,
+     '改回来：都打勾、来源栏又全了、网格有片子：' + (await rail()).join(' | ') + ' ‖ ' + r3.join(' | ') + ' ‖ 网格 ' + await page.evaluate(() => document.querySelectorAll('.card').length) + ' 张，' + await txt('#src-title') + '，' + await txt('#empty'));
+  const lg = (await ring()).split('\n').filter(l => /来源栏显示哪些|来源栏藏起来|只显示打了勾/.test(l)).map(l => l.replace(/^.* app: /, ''));
+  ok(lg.length >= 3 && !lg.some(l => /视频分享群|特别长/.test(l)), '日志里只有数目、没有名字：' + lg.slice(0, 4).join(' / '));
+}
+
 if (!process.env.ONLY || process.env.ONLY === 'report') {
   const qrSize = (sel) => page.evaluate((s) => { const q = document.querySelector(s); return q ? Math.round(q.getBoundingClientRect().width) : 0; }, sel);
   /* 桌面浏览器上 diag.js 没有接收地址（不传）；装成电视上那样，看「诊断日志会自动传给开发者」那一句 */

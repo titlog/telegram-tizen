@@ -10,10 +10,13 @@
  * --samples：README「拿什么试」那几部片（见 samplesRun），加上 test/media 里两部声音条目要改写的测试片（先开 RATE=0 LAT=0 node test/serve.mjs）。
  * --forward：真账号上走一遍转发（issue #8，见 forwardRun）：只转进自己的收藏夹，转完读回来、删掉那条。
  * --wakeupdate：睡了半小时以上醒来、有下好的版本，停在主页就当场重新加载换上（见 wakeRun；要 TG_UPDATE_MANIFEST 指着本机的更新源）。
+ * --fit：画面（issue #14）—— 21:9 和 4:3 的测试片（test/media/ui/wide.mp4、four3.mp4，先开 RATE=0 LAT=0 node test/serve.mjs）
+ * 每种画面停 8 秒、上方写着是哪种、该看到什么：硬件视频层认不认改了的框 / object-fit / transform，日志看不出，要人在电视前看。
+ * 顺带打开「来源栏显示哪些」数一下行数（不改什么）。
  * 派发和遥控器一样的 keydown。最后一行 SELFTEST: 结束，全部通过 / N 步失败。⚠️ 测完马上 zsh tools/deploy.sh 装回正常构建。 */
 (function () {
     "use strict";
-    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate", "forward"].indexOf(SELFTEST) < 0) { return; }
+    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate", "forward", "fit"].indexOf(SELFTEST) < 0) { return; }
 
     var fails = 0, steps = 0;
     function R(s) { Log.report("SELFTEST", s); }
@@ -979,5 +982,78 @@
         }
     }
 
-    setTimeout(SELFTEST === "forward" ? forwardRun : SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
+    /* 画面（issue #14）：见文件头的 --fit。每一步记下 <video> 的框（getBoundingClientRect）和 style，屏幕上方一条半透明的字说该看到什么
+     * （不完全不透明：盖住视频的层完全不透明时新框送不出去，douyin 那边的教训） */
+    async function fitRun() {
+        R("开始（界面 " + I18n.lang + "）");
+        var home = await until(function () { return window.__app.screen() === "home" ? true : null; }, 60000);
+        check("启动到主页", !!home, "现在是 " + window.__app.screen());
+        var label = document.createElement("div");
+        label.style.cssText = "position:absolute;left:0;top:40px;width:1920px;text-align:center;font-size:46px;line-height:1.4;color:#fff;" +
+                              "background:rgba(0,0,0,0.6);padding:14px 0;z-index:60;opacity:0.99;display:none";
+        document.body.appendChild(label);
+        /* 等人到电视前：按遥控器的确认键才开始（等的时候按键都吞掉，不让主页开片子），最多等 15 分钟 */
+        label.textContent = "画面自测：人在电视前了，按遥控器的确认键开始（约 2 分钟）";
+        label.style.display = "block";
+        var go = false, swallow = function (e) { if (e.isTrusted === false) { return; } e.stopPropagation(); e.preventDefault(); if (e.type === "keydown" && e.keyCode === 13) { go = true; } };
+        window.addEventListener("keydown", swallow, true);
+        window.addEventListener("keyup", swallow, true);
+        var t0 = Date.now();
+        await until(function () { return go ? true : null; }, 15 * 60000);
+        window.removeEventListener("keydown", swallow, true);
+        window.removeEventListener("keyup", swallow, true);
+        R(go ? "按了确认，开始（等了 " + Math.round((Date.now() - t0) / 1000) + " 秒）" : "15 分钟没人按确认，照样跑");
+        var STEPS = [["fit", "box", "原样：四条色带都在、圆是圆的"],
+                     ["zoom", "box", "放大 A（框）：铺满，圆是圆的，裁掉一对色带"],
+                     ["zoom", "cover", "放大 B（object-fit: cover）：同上"],
+                     ["zoom", "scale", "放大 C（transform）：同上"],
+                     ["fill", "box", "拉伸：铺满，四条色带都在，圆变成椭圆"]];
+        var orig = TG.source;
+        try {
+            var files = [["ui/wide.mp4", "宽银幕 21:9"], ["ui/four3.mp4", "4:3"]];
+            for (var f = 0; f < files.length; f++) {
+                var url = String(REPORT_TO).replace(/:\d+\/?$/, ":8768") + "/test/media/" + files[f][0], src;
+                try { src = await Web.httpSource(url); }
+                catch (e) { check("取测试片 " + files[f][0], false, "先开 RATE=0 LAT=0 node test/serve.mjs：" + (e && e.message)); continue; }
+                var it = { key: "selftest:" + files[f][0], fileKey: "selftest:fit:" + files[f][0], title: files[f][1] + "（自测）", fileName: files[f][0], asFile: false, size: src.size,
+                           duration: 12, date: new Date(), msg: { id: 0, chat: { id: 0 } }, info: { year: "", rating: "", director: "" }, mime: "video/mp4", http: url };
+                TG.source = function (x) { return x.http ? src : orig(x); };
+                Store.setProgress(it.fileKey, 0, 12, it.title);
+                window.__app.play(it);
+                var ok = await until(playing(0.5), 30000);
+                check("放起来 " + files[f][1], !!ok, ok ? vid().videoWidth + "x" + vid().videoHeight : "30 秒没走起来：" + stateNow());
+                if (!ok) { await backHome(); continue; }
+                for (var i = 0; i < STEPS.length; i++) {
+                    /* 12 秒的片子：每一步前跳回开头，免得放完 */
+                    window.__app.seekTo(0.5);
+                    window.__app.fitTo(STEPS[i][0], STEPS[i][1]);
+                    label.textContent = files[f][1] + " · " + (i + 1) + "/" + STEPS.length + " · " + STEPS[i][2];
+                    label.style.display = "block";
+                    await wait(1500);
+                    var r = vid().getBoundingClientRect(), st = window.__app.fit();
+                    R("画面 " + files[f][1] + " " + (i + 1) + "/" + STEPS.length + " " + STEPS[i][0] + "/" + STEPS[i][1] + "：框 " + [r.left, r.top, r.width, r.height].map(Math.round).join(",") +
+                      "，style「" + st.style + "」，片子 " + st.vw + "x" + st.vh + "，t=" + vid().currentTime.toFixed(1));
+                    await wait(8500);
+                }
+                label.style.display = "none";
+                await backHome();
+            }
+        } finally {
+            TG.source = orig;
+            label.remove();
+            window.__app.fitReset();
+        }
+        /* 来源栏显示哪些：设置第一项打开、数行数、返回（不改） */
+        window.__app.openOpts();
+        await wait(500);
+        press(13);
+        await wait(800);
+        var n = window.__app.showRows();
+        check("设置第一项打开「来源栏显示哪些」", window.__app.screen() === "show" && n >= 2, "屏幕 " + window.__app.screen() + "，" + n + " 行（第一行是「以后新出现的」）");
+        press(10009); await wait(400); press(10009); await wait(400);
+        check("返回两下回到主页", window.__app.screen() === "home", "现在是 " + window.__app.screen());
+        R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
+    }
+
+    setTimeout(SELFTEST === "fit" ? fitRun : SELFTEST === "forward" ? forwardRun : SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
 })();

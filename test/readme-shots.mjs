@@ -115,7 +115,8 @@ var TG = (function () {
     init: async function () {}, mode: function () { return "stub"; }, me: async function () { return { id: 1 }; },
     login: async function () {}, logout: async function () {},
     /* 后来 app.js 用到的（和 ui-emu.mjs 里的假层、真的 tg.js 同一套判断）：少了的话启动那一步就抛错，片子一部都放不起来（11-29 补上） */
-    leaving: function () { return false; }, onSignedOut: function () {}, recover: function () { return Promise.resolve(); },
+    leaving: function () { return false; }, onSignedOut: function () {}, onBroken: function () {}, recover: function () { return Promise.resolve(); },
+    protectedMsg: function () { return false; },
     noAccess: function (e) { return /CHANNEL_PRIVATE|CHANNEL_INVALID|PEER_ID_INVALID|USER_BANNED_IN_CHANNEL|CHAT_FORBIDDEN|CHAT_ID_INVALID/.test(String(e && e.message)); },
     signedOut: function (e) { return /AUTH_KEY_UNREGISTERED|AUTH_KEY_INVALID|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED/.test(String(e && e.message)); },
     gone: function (e) { return /Worker connection (expired|closed)/.test(String(e && e.message)); },
@@ -223,6 +224,9 @@ if (!await waitFor(async () => (await vt()) > 3, 15000)) console.log('  ✗ Sint
 await hold(13, 900);
 const rows = await page.evaluate(() => [...document.querySelectorAll('#menu .mi')].map(e => e.textContent));
 console.log('  菜单：' + rows.join(' | '));
+/* 光标挪到「画面」那行（菜单滚回最上面）：截图里要看得见播放速度、画面（1.4.0）和下面的字幕 */
+for (let i = 0; i < 20 && !/^← (原样|Fit) →$/.test(await page.evaluate(() => { const f = document.querySelector('#menu .mi.focus'); return f ? f.textContent.trim() : ''; })); i++) await key(38);
+await sleep(300);
 await shot('04-menu');
 if (EN) {
   const want = rows.findIndex(r => /^English/.test(r.replace(/^✓/, ''))), cur = await page.evaluate(() => [...document.querySelectorAll('#menu .mi')].findIndex(e => e.classList.contains('focus')));

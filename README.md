@@ -29,8 +29,8 @@ your phone down once the message is sent.
 |---|---|
 | ![Source list](docs/screenshots/en-02-sources.jpg) | ![Playing an MKV](docs/screenshots/en-03-player.jpg) |
 | Press Left to slide out the source list: the groups and channels that have videos | A 1.1 GB MKV sent as a file, streaming, with its English subtitle track on |
-| ![Subtitle menu](docs/screenshots/en-04-menu.jpg) | ![A web link](docs/screenshots/en-05-web.jpg) |
-| Hold OK: the ten subtitle tracks inside the file, plus a subtitle file posted in the group | An archive.org film page posted in the group: the TV looks up the 1080p original and plays it |
+| ![The hold-OK menu](docs/screenshots/en-04-menu.jpg) | ![A web link](docs/screenshots/en-05-web.jpg) |
+| Hold OK: playback speed, picture size (Fit, Zoom to fill, Stretch) and the ten subtitle tracks inside the file | An archive.org film page posted in the group: the TV looks up the 1080p original and plays it |
 | ![Music](docs/screenshots/en-06-music.jpg) | ![History](docs/screenshots/en-07-history.jpg) |
 | Songs posted in a channel: pick one and the rest play in order; Back returns to the list while it keeps playing | History: everything you've played, most recent first, with where it came from and how far you got |
 
@@ -68,6 +68,12 @@ your phone down once the message is sent.
 - **Playback speed** from 0.5x to 2x (0.5, 0.75, 1, 1.25, 1.5, 1.75, 2): the top row of the hold-OK menu, changed
   with Left / Right. It applies to every video and is kept when you restart the app; while it isn't 1x, the time under
   the progress bar shows it.
+- **Picture size**: Fit, Zoom to fill (fills the screen and crops the edges, keeping the shape) and Stretch, in the
+  hold-OK menu under the playback speed. The TV's own Picture Size setting is greyed out inside apps, so the black bars
+  of a widescreen or 4:3 video can be removed here. It applies to every video and is kept when you restart the app.
+- **Choose which chats show up.** Settings → Choose sources lists the groups and channels with videos; uncheck the ones
+  you don't want on a shared TV. Unchecked ones are left out of the source list, search results, history and the forward
+  list (only on this TV). Set "New groups and channels" to hide to show only the ones you checked.
 - **Forwarding.** On a video in the grid, or while it plays, press the red button (or the button with four coloured
   dots) and pick Saved Messages or one of your groups or channels; OK forwards it. Only the groups and channels you can
   post in are listed, and the one you used last is selected. The hold-OK menu has it too. Videos from a group or
@@ -120,7 +126,7 @@ part inside the brackets as the title.
 | Grid | Red (or the four-dots button) | forward the video to Saved Messages, a group or a channel |
 | Grid | Back, twice | quit |
 | Player | OK, or Play/Pause | pause / resume |
-| Player | **hold OK** (about 1 s) | menu: playback speed, audio track, subtitles, subtitle timing, quality, next episode, forward |
+| Player | **hold OK** (about 1 s) | menu: playback speed, picture size, audio track, subtitles, subtitle timing, quality, next episode, forward |
 | Player | Red (or the four-dots button) | forward this video |
 | Player | Left / Right | −/+ 15 s; keep holding and the steps grow to 30 s, 1 min, 2 min, 5 min |
 | Player | Up / Down, or Fast-forward / Rewind | +/− 1 min; holding grows to 2, 5, 10, 15 min |

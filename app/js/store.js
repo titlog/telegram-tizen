@@ -65,6 +65,15 @@ var Store = (function () {
     var RATEKEY = mine("tg.rate.v1");
     function rate() { var r = +read(RATEKEY, 1); return r >= 0.5 && r <= 2 ? r : 1; }
     function setRate(r) { write(RATEKEY, r); }
+    /* 画面（issue #14，2026-12-27）：原样 fit / 放大铺满 zoom / 拉伸 fill，菜单里选的，和播放速度一样所有片子共用 */
+    var FITKEY = mine("tg.fit.v1");
+    function fit() { var f = read(FITKEY, "fit"); return f === "zoom" || f === "fill" ? f : "fit"; }
+    function setFit(f) { write(FITKEY, f); }
+    /* 来源栏显示哪些（issue #14）：mode "hide" = ids 里的藏起来、别的（以后新出现的也）显示；mode "only" = 只显示 ids 里的。
+     * ids 的键是会话 id（收藏夹是自己的用户编号）或网页列表的 id */
+    var VKEY = mine("tg.srcShow.v1");
+    function srcShow() { var v = read(VKEY, null); return v && v.ids && (v.mode === "hide" || v.mode === "only") ? v : { mode: "hide", ids: {} }; }
+    function setSrcShow(v) { write(VKEY, v); }
     /* 上次转发到哪（issue #8，2026-12-19）：下次打开转发列表光标落在它上面 */
     var FWDKEY = mine("tg.fwdLast.v1");
     function fwdLast() { return read(FWDKEY, null); }
@@ -119,9 +128,13 @@ var Store = (function () {
     /* 网页列表当来源（web.js）：群里发的列表链接。按发在哪个群分组存 —— 每次打开那个群就用这次找到的替换掉，
      * 群里删了那条消息，来源栏里也就没了。group id → [{id, title, kind: "web", url}] */
     var WKEY = mine("tg.webSources.v1"), webSrc = read(WKEY, {});
-    function webSources() {
+    /* groupOk(群 id)：那个群藏起来了（来源栏显示哪些），它里面发的列表也不列 */
+    function webSources(groupOk) {
         var out = [], seen = {};
-        Object.keys(webSrc).forEach(function (g) { webSrc[g].forEach(function (s) { if (!seen[s.id]) { seen[s.id] = true; out.push(s); } }); });
+        Object.keys(webSrc).forEach(function (g) {
+            if (groupOk && !groupOk(g)) { return; }
+            webSrc[g].forEach(function (s) { if (!seen[s.id]) { seen[s.id] = true; out.push(s); } });
+        });
         return out;
     }
     function setWebSources(group, list) { webSrc[group] = list; write(WKEY, webSrc); }
@@ -201,5 +214,5 @@ var Store = (function () {
         return put("cover", key, v, 800);    // 缩略图 20–40KB，800 张 ~30MB
     }
 
-    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, fwdLast: fwdLast, setFwdLast: setFwdLast, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
+    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, fit: fit, setFit: setFit, srcShow: srcShow, setSrcShow: setSrcShow, fwdLast: fwdLast, setFwdLast: setFwdLast, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
 })();

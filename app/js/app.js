@@ -199,6 +199,7 @@
         /* 上次的来源直接开；第一次用就等探测到第一个有视频的。上次是收藏夹的，名字按现在的界面语言写（换语言会重新加载，存着的是换之前的） */
         var last = Store.lastSource();
         if (last && last.id === "me") { last = null; }
+        if (last && !shown(last.id)) { R("上次的来源藏起来了（来源栏显示哪些），开第一个显示的"); last = null; }
         if (last && last.kind === "self") { last.title = T("收藏夹"); }
         if (last) {
             S.sources = [last];
@@ -267,8 +268,7 @@
         function refresh() {
             /* 光标留在原来那个来源上（列表变了下标会变） */
             var focusedId = S.zone === "rail" && railItems()[S.railFocus] ? railItems()[S.railFocus].id : null;
-            /* 网页列表（群里发的收藏、分类链接）排最前面 */
-            S.sources = Store.webSources().concat(list.filter(function (s) {
+            setRail(list.filter(function (s) {
                 var c = Store.srcCount(s.id);
                 return (c && c.n > 0) || (S.src && s.id === S.src.id);
             }));
@@ -289,7 +289,7 @@
                     same++;
                     if (c.n > 0) {
                         withVideo++;
-                        if (openFirst && !S.src) { openSource(s); }
+                        if (openFirst && !S.src && shown(s.id)) { openSource(s); }
                     }
                     continue;
                 }
@@ -300,7 +300,7 @@
                     probed++;
                     if (n > 0) {
                         withVideo++;
-                        if (openFirst && !S.src) { openSource(s); }
+                        if (openFirst && !S.src && shown(s.id)) { openSource(s); }
                     }
                     refresh();
                 } catch (e) {
@@ -314,10 +314,11 @@
         S.srcLoading = false;
         var after = S.sources.map(function (s) { return s.id; }).join(",");
         R("来源：" + list.length + " 个会话里 " + withVideo + " 个有视频（会话列表 " + listMs + "ms，问了 " + probed + " 个" + (same ? "、" + same + " 个没新消息没问" : "") + "，" + Math.round(performance.now() - t0) + "ms）" +
-          (before && before !== after ? "，列表变了" : ""));
+          (before && before !== after ? "，列表变了" : "") + showNote());
         if (openFirst && !S.src) {
             $("src-sub").textContent = "";
-            $("empty").innerHTML = T("收藏夹和群、频道里都还没有视频。<br>在手机上把想看的片子转发到收藏夹（或者一个群），回到电视上按确认刷新。");
+            $("empty").innerHTML = S.srcAll.length ? hiddenAllText() :
+                T("收藏夹和群、频道里都还没有视频。<br>在手机上把想看的片子转发到收藏夹（或者一个群），回到电视上按确认刷新。");
         }
     }
 
@@ -556,7 +557,7 @@
         try {
             var page = S.src.kind === "search" ? await TG.search(S.src.query, S.next, 40) : await TG.videos(S.src.id, S.next, 40);
             if (g !== S.gen) { return; }
-            S.items = S.items.concat(withDur(page.items));
+            S.items = S.items.concat(withDur(page.items).filter(S.src.kind === "search" ? itemShown : function () { return true; }));
             S.next = page.next;
             renderGrid();
         } catch (e) {
@@ -594,8 +595,9 @@
         }
         if (g !== S.gen) { return; }
         S.loading = false;
-        S.items = withDur(r.items);
+        S.items = withDur(r.items).filter(itemShown);
         S.total = S.items.length;
+        if (S.items.length < r.items.length) { R("播放记录：藏起来的群和频道里的 " + (r.items.length - S.items.length) + " 个不列"); }
         R("播放记录 " + Math.round(performance.now() - t0) + "ms，记了 " + refs.length + " 条，找回 " + S.items.length + " 个" + (r.missing ? "（" + r.missing + " 个消息没了）" : ""));
         renderGrid();
         if (!S.items.length) { $("empty").innerHTML = T("还没有放过什么。<br>放过的视频、网页链接和歌会记在这里，最近的在前。"); }
@@ -616,9 +618,11 @@
         }
         if (g !== S.gen) { return; }
         S.loading = false;
-        S.items = withDur(page.items);
+        var all = page.items.length;
+        S.items = withDur(page.items).filter(itemShown);
         S.next = page.next;
-        S.total = page.total;
+        S.total = page.total - (all - S.items.length);
+        if (S.items.length < all) { R("搜索：藏起来的群和频道里的 " + (all - S.items.length) + " 个不列"); }
         R("搜索「" + Diag.priv(src.query) + "」" + Math.round(performance.now() - t0) + "ms，" + S.items.length + " 个" + (page.next ? "，还有" : ""));
         renderGrid();
         if (!S.items.length) { $("empty").innerHTML = T("没搜到「{0}」。<br>按 ← 打开来源栏，再选「搜索」换个词。", esc(src.query)); }
@@ -704,7 +708,9 @@
     function optsRows() {
         function redraw() { if (S.screen === "opts") { drawOpts(); } }
         return [
-            { label: Diag.enabled() ? T("诊断日志：开") : T("诊断日志：关"), act: function () {
+            /* 这一项跟账号走（Store.srcShow），别的属于这台电视 */
+            { label: T("来源栏显示哪些…") + showSummary(), act: openShow },
+            { label: Diag.enabled() ? T("诊断日志：开") : T("诊断日志：关"), sep: true, act: function () {
                 Diag.setEnabled(!Diag.enabled());
                 R("诊断日志=" + (Diag.enabled() ? "开" : "关"));
             } },
@@ -749,6 +755,108 @@
         else if (k === 13) { S.opts.note = ""; S.opts.rows[S.opts.focus].act(); }
         else { return; }
         drawOpts();
+    }
+
+    /* ---------- 来源栏显示哪些（issue #14，2026-12-27）：设置里进来，每个账号一份、只在这台电视上，手机上不变 ----------
+     * 一家人共用的电视上，不想把私人的群、频道都摆在来源栏里，或者只看一个频道。去掉勾的不出现在来源栏、搜索结果、播放记录、
+     * 转发列表里，它里面发的网页列表也不列。「以后新出现的：不显示」= 只显示打了勾的（Store.srcShow 的 mode "only"）。 */
+    S.show = Store.srcShow();
+    S.srcAll = [];          // 能管的：有视频的会话 + 显示着的群里发的网页列表（藏起来的也在）
+    S.srcChats = null;      // 有视频的会话（loadSources 取到之前是 null）
+    S.showPick = null;
+    function shown(id) { return (S.show.mode === "only") === !!S.show.ids[id]; }
+    function itemShown(it) { var c = it && it.msg && it.msg.chat; return !(c && c.id) || shown(c.id); }
+    /* 网页列表（群里发的收藏、分类链接）排最前面，再是有视频的会话；藏起来的拿掉 */
+    function setRail(chats) {
+        S.srcChats = chats;
+        S.srcAll = Store.webSources(shown).concat(chats);
+        S.sources = S.srcAll.filter(function (s) { return shown(s.id); });
+        if (S.showPick) { drawShow(); }
+    }
+    function hiddenCount() { return S.srcAll.filter(function (s) { return !shown(s.id); }).length; }
+    function showNote() {
+        if (S.show.mode === "only") { return "，来源栏只显示打了勾的 " + S.sources.length + " 个"; }
+        var n = hiddenCount();
+        return n ? "，来源栏藏起来 " + n + " 个" : "";
+    }
+    function showSummary() {
+        if (S.show.mode === "only") { return T("（只显示 {0} 个）", S.sources.length); }
+        var n = hiddenCount();
+        return n ? T("（藏起来 {0} 个）", n) : "";
+    }
+    function hiddenAllText() { return T("来源栏里的群和频道都藏起来了。<br>按 ← 打开来源栏，到「设置」→「来源栏显示哪些」里打勾。"); }
+    var SHOW_ROWS = 7;      // 一屏几行（#show-wrap 的高度 / 每行 84px）
+    function showRows() {
+        var rows = [{ mode: true, label: S.show.mode === "only" ? T("以后新出现的群和频道：不显示") : T("以后新出现的群和频道：显示") }];
+        if (!S.srcAll.length) { rows.push({ dis: true, label: S.srcChats ? T("还没有有视频的群和频道") : T("正在读取你的群和频道…") }); }
+        S.srcAll.forEach(function (x) { rows.push({ id: x.id, kind: x.kind, label: x.title, ck: shown(x.id) }); });
+        return rows;
+    }
+    function openShow() {
+        S.screen = "show";
+        S.showPick = { focus: 0, rows: [], before: JSON.stringify(S.show) };
+        drawShow();
+        $("show").classList.add("on");
+    }
+    function drawShow() {
+        var p = S.showPick, was = p.rows[p.focus], i;
+        p.rows = showRows();
+        if (was && was.id !== undefined && (i = p.rows.findIndex(function (r) { return r.id === was.id; })) >= 0) { p.focus = i; }
+        p.focus = Math.max(0, Math.min(p.focus, p.rows.length - 1));
+        var top = Math.max(0, Math.min(p.focus - 3, p.rows.length - SHOW_ROWS));
+        $("show-list").innerHTML = p.rows.map(function (r, i) {
+            var k = r.kind === "channel" ? T("频道") : r.kind === "group" ? T("群") : r.kind === "user" ? T("私聊") : r.kind === "web" ? T("网页") : "";
+            return "<div class='ai" + (r.mode ? " mode" : "") + (r.dis ? " dis" : "") + (i === p.focus && !r.dis ? " focus" : "") + "'>" +
+                   (r.mode ? "" : "<span class='ck'>" + (r.ck ? "✓" : "") + "</span>") + (k ? "<span class='k'>" + esc(k) + "</span>" : "") + esc(r.label) + "</div>";
+        }).join("");
+        $("show-list").style.transform = "translateY(" + (-top * 84) + "px)";
+    }
+    /* 换「以后新出现的」：现在列着的照现在的样子显示 / 藏起来，换一种记法 */
+    function setShowMode(m) {
+        var ids = {};
+        S.srcAll.forEach(function (x) { if (shown(x.id) === (m === "only")) { ids[x.id] = 1; } });
+        S.show = { mode: m, ids: ids };
+    }
+    function showKey(k) {
+        var p = S.showPick, r = p.rows[p.focus], i;
+        if (k === 10009) { closeShow(); return; }
+        if (k === 38 || k === 40) {
+            for (i = p.focus + (k === 40 ? 1 : -1); i >= 0 && i < p.rows.length; i += (k === 40 ? 1 : -1)) {
+                if (!p.rows[i].dis) { p.focus = i; break; }
+            }
+            drawShow();
+            return;
+        }
+        if (k !== 13 || !r || r.dis) { return; }
+        if (r.mode) { setShowMode(S.show.mode === "only" ? "hide" : "only"); }
+        else if (S.show.ids[r.id]) { delete S.show.ids[r.id]; }
+        else { S.show.ids[r.id] = 1; }
+        Store.setSrcShow(S.show);
+        if (S.srcChats) { setRail(S.srcChats); } else { drawShow(); }
+    }
+    function closeShow() {
+        var p = S.showPick;
+        S.showPick = null;
+        $("show").classList.remove("on");
+        S.screen = "opts";
+        drawOpts();
+        if (JSON.stringify(S.show) === p.before) { return; }
+        R("来源栏显示哪些：" + (S.show.mode === "only" ? "只显示打了勾的 " + S.sources.length + " 个" : "藏起来 " + hiddenCount() + " 个") + "（能管的 " + S.srcAll.length + " 个）");
+        S.railFocus = Math.min(S.railFocus, railItems().length - 1);
+        renderRail();
+        /* 搜索结果、播放记录按新的重新列；正在看的来源藏起来了，换到第一个显示的会话（同开机，网页列表不先开：有的要登录） */
+        var first = S.sources.filter(function (x) { return x.kind !== "web"; })[0] || S.sources[0];
+        if (!S.src) { if (first) { openSource(first); } return; }
+        if (S.src.kind === "search" || S.src.kind === "history") { openSource(S.src); return; }
+        if (shown(S.src.id)) { return; }
+        if (first) { openSource(first); return; }
+        S.gen++;
+        S.src = null; S.items = []; S.next = undefined; S.total = 0; S.focus = 0; S.gridOff = 0; S.loading = false;
+        $("src-title").textContent = "";
+        $("src-sub").textContent = "";
+        renderGrid();
+        renderRail();
+        $("empty").innerHTML = hiddenAllText();
     }
 
     function acctName(a, i) { return a.name || T("账号 {0}", i + 1); }
@@ -847,8 +955,10 @@
         Store.webSources().forEach(function (s) { before[s.id] = true; });
         var mine = lists.map(function (l) { return { id: "web:" + l.url, title: l.title, kind: "web", url: l.url }; });
         Store.setWebSources(String(group.id), mine);
-        var added = mine.filter(function (s) { return !before[s.id]; });
-        S.sources = Store.webSources().concat(S.sources.filter(function (s) { return s.kind !== "web"; }));
+        setRail(S.srcChats || S.sources.filter(function (s) { return s.kind !== "web"; }));
+        var vis = {};
+        S.sources.forEach(function (s) { vis[s.id] = true; });
+        var added = mine.filter(function (s) { return !before[s.id] && vis[s.id]; });     // 藏起来的不提示
         renderRail();
         if (added.length) {
             R("群「" + Diag.priv(group.title) + "」里的列表链接 → 来源：" + added.map(function (s) { return Diag.priv(s.title) + " " + Diag.priv(s.url); }).join("，"));
@@ -2059,6 +2169,41 @@
         R("播放速度 " + rateText(old) + " → " + rateText(S.rate) + "（t=" + video.currentTime.toFixed(1) + "，电视上现在是 " + video.playbackRate + "x）");
     }
 
+    /* ---------- 画面：原样 / 放大铺满 / 拉伸（issue #14，2026-12-27）---------- */
+
+    /* 电视自己的「画面尺寸」在应用里是灰的，宽银幕片上下、4:3 的片两边的黑边去不掉。菜单里「画面」那一行左右键换，所有片子共用、
+     * 每个账号记一份（同播放速度）。拉伸 = object-fit: fill；放大铺满 = 把 <video> 的框按片子的比例摆得比屏幕大、居中，超出的裁掉
+     * （douyin 那边量过：三星电视 MSE 下改 <video> 的框、object-fit: fill 都生效）。字幕不跟着动，留在屏幕上原来的地方，不被裁掉。
+     * S.zoomHow 只给自测换做法（box / cover / scale），在电视上看哪种对 */
+    var FITS = ["fit", "zoom", "fill"];
+    S.fit = Store.fit();
+    S.zoomHow = "box";
+    function fitText(f) { return f === "zoom" ? T("放大铺满") : f === "fill" ? T("拉伸") : T("原样"); }
+    function applyFit() {
+        var st = video.style, vw = video.videoWidth, vh = video.videoHeight, f = S.fit;
+        st.left = st.top = st.width = st.height = st.objectFit = st.transform = "";
+        if (f === "fill") { st.objectFit = "fill"; return; }
+        if (f !== "zoom" || !vw || !vh) { return; }
+        var sc = Math.max(1920 / vw, 1080 / vh), W = Math.round(vw * sc), H = Math.round(vh * sc);
+        if (S.zoomHow === "cover") { st.objectFit = "cover"; return; }
+        if (S.zoomHow === "scale") { st.transform = "scale(" + (sc / Math.min(1920 / vw, 1080 / vh)).toFixed(4) + ")"; return; }
+        st.left = Math.round((1920 - W) / 2) + "px";
+        st.top = Math.round((1080 - H) / 2) + "px";
+        st.width = W + "px";
+        st.height = H + "px";
+        st.objectFit = "fill";
+    }
+    video.addEventListener("loadedmetadata", applyFit);
+    video.addEventListener("resize", applyFit);
+    function stepFit(dir) {
+        var i = FITS.indexOf(S.fit) + dir, old = S.fit;
+        if (i < 0 || i >= FITS.length) { return; }
+        S.fit = FITS[i];
+        Store.setFit(S.fit);
+        applyFit();
+        R("画面 " + fitText(old) + " → " + fitText(S.fit) + "（片子 " + video.videoWidth + "x" + video.videoHeight + "）");
+    }
+
     /* ---------- 菜单（播放时长按确认键）---------- */
 
     S.menu = null;
@@ -2066,6 +2211,8 @@
         var rows = [], tr = S.tracks || { audio: [], subs: [] }, ss = S.subs;
         rows.push({ h: T("播放速度") });
         rows.push({ label: "← " + rateText(S.rate) + (S.rate === 1 ? paren(T("正常")) : "") + " →", speed: true, act: closeMenu });
+        rows.push({ h: T("画面") });
+        rows.push({ label: "← " + fitText(S.fit) + " →", fit: true, act: closeMenu });
         if (tr.audio.length > 1) {
             rows.push({ h: T("音轨") });
             tr.audio.forEach(function (a, i) {
@@ -2114,9 +2261,11 @@
         S.menu = { rows: menuRows(), focus: -1 };
         var r = S.menu.rows, cur = r.findIndex(function (x) { return x.ck && !x.dis; });
         S.menu.focus = cur >= 0 ? cur : r.findIndex(function (x) { return !x.h && !x.dis; });
+        /* 先显示再画：藏着（display: none）的时候量不出行的位置，打勾的那行在下面也不往上滚 —— 菜单上面多了播放速度、画面两组之后，
+         * 打开时光标落在屏幕外（2026-12-27，README 截图里看出来的） */
+        $("menu").classList.add("on");
         drawMenu();
         $("toast").style.display = "none";      // 提示条在上方正中，会压在菜单的标题上
-        $("menu").classList.add("on");
     }
     function closeMenu() { S.menu = null; $("menu").classList.remove("on"); }
     function drawMenu() {
@@ -2143,6 +2292,7 @@
         if (!x) { return; }
         if (x.adjust && (k === 37 || k === 39)) { setSubOffset(k === 39 ? 0.5 : -0.5); m.rows = menuRows(); drawMenu(); return; }
         if (x.speed && (k === 37 || k === 39)) { stepRate(k === 39 ? 1 : -1); m.rows = menuRows(); drawMenu(); return; }
+        if (x.fit && (k === 37 || k === 39)) { stepFit(k === 39 ? 1 : -1); m.rows = menuRows(); drawMenu(); return; }
         if (k === 13 && x.act) { x.act(); }
     }
 
@@ -2165,6 +2315,11 @@
         $("fwd").classList.add("on");
         TG.targets(it).then(function (list) {
             if (S.fwd !== f) { return; }
+            /* 来源栏里藏起来的不列（收藏夹的 id 是自己的用户编号） */
+            var seen = list.seen, me = Accounts.active().userId, all = list.length;
+            list = list.filter(function (x) { return shown(x.kind === "self" ? me : x.id); });
+            list.seen = seen;
+            if (list.length < all) { R("转发：藏起来的 " + (all - list.length) + " 个不列"); }
             var last = Store.fwdLast();
             f.loading = false;
             f.rows = list.map(function (x) { return { id: x.id, kind: x.kind, label: x.kind === "self" ? T("收藏夹") : x.title }; });
@@ -2502,6 +2657,7 @@
         if (S.screen === "acct") { acctKey(k); e.preventDefault(); return; }
         if (S.screen === "lang") { langKey(k); e.preventDefault(); return; }
         if (S.screen === "opts") { optsKey(k); e.preventDefault(); return; }
+        if (S.screen === "show") { showKey(k); e.preventDefault(); return; }
         if (S.screen === "home") { homeKey(k); e.preventDefault(); }
         else if (S.screen === "player") { playerKey(k); e.preventDefault(); }
         else if (S.screen === "music") { musicKey(k); e.preventDefault(); }
@@ -2531,7 +2687,11 @@
                      playMusic: function (list, i) { playMusic(list[i], list); }, stopMusic: function () { stopMusic("自测"); },
                      item: function () { return S.items[S.focus] || null; }, playing: function () { return S.playing; },
                      fwd: function () { return S.fwd && { loading: !!S.fwd.loading, focus: S.fwd.focus, rows: S.fwd.rows.map(function (r) { return { id: r.id, kind: r.kind, label: r.label, dis: !!r.dis }; }) }; },
-                     fwdDone: function () { return S.fwdDone || null; }, fwdKeys: function () { return FWD_KEYS; } };
+                     fwdDone: function () { return S.fwdDone || null; }, fwdKeys: function () { return FWD_KEYS; },
+                     fit: function () { return { fit: S.fit, how: S.zoomHow, style: video.style.cssText, vw: video.videoWidth, vh: video.videoHeight }; },
+                     fitTo: function (f, how) { S.fit = f; S.zoomHow = how || "box"; applyFit(); },        // 不存，只给 --fit 换着看
+                     fitReset: function () { S.fit = Store.fit(); S.zoomHow = "box"; applyFit(); },
+                     openShow: openShow, showRows: function () { return S.showPick ? S.showPick.rows.length : -1; } };
 
     /* 出了事：这次开机的更新检查别等那一分钟（update.js 的 soon）。修好它的那版要先到得了打开就出事、马上退出的电视 */
     function hurryUpdate(why) { try { Update.soon(why); } catch (e) {} }
