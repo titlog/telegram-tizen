@@ -1,4 +1,4 @@
 {
- "manifest": "{\"version\":\"1.4.3\",\"shell\":1,\"sha256\":\"ac8ec14ee3bab09c887a5b2b92fe7a26cfc52f89bc0a9eb7a1a84b10af2ba58e\",\"size\":1025147,\"date\":\"2026-12-27T08:57:31.579Z\",\"urls\":[\"https://diag.titdev.nl/v1/update/telegram-tizen/bundle-1.4.3.json\",\"https://cdn.jsdelivr.net/gh/titlog/telegram-tizen@v1.4.3/update/bundle-1.4.3.json\",\"https://raw.githubusercontent.com/titlog/telegram-tizen/v1.4.3/update/bundle-1.4.3.json\"]}",
- "sig": "st27JvRTHq5BojEVaihYRgaOudn92ZIiZvQTFNEU2x93rukVKv/VWCSqjxuWVS0VovQigEY/sFVAvPEeKf5RWA=="
+ "manifest": "{\"version\":\"1.4.4\",\"shell\":1,\"sha256\":\"735d1223f133194067b35477900780770f7f242afe4de6930cb49e174af8dd10\",\"size\":1025503,\"date\":\"2026-12-27T13:28:34.812Z\",\"urls\":[\"https://diag.titdev.nl/v1/update/telegram-tizen/bundle-1.4.4.json\",\"https://cdn.jsdelivr.net/gh/titlog/telegram-tizen@v1.4.4/update/bundle-1.4.4.json\",\"https://raw.githubusercontent.com/titlog/telegram-tizen/v1.4.4/update/bundle-1.4.4.json\"]}",
+ "sig": "yzI9Iu+Mym2wy+GadPjdZDeniaXFeB+EgSYEk7xhyxQddz73jN2cdYYYHqwNNyjPpSYUDG86Wd4dp+zsfwB/zA=="
 }
