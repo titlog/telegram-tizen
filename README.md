@@ -71,9 +71,14 @@ your phone down once the message is sent.
 - **Picture size**: Fit, Zoom to fill (fills the screen and crops the edges, keeping the shape) and Stretch, in the
   hold-OK menu under the playback speed. The TV's own Picture Size setting is greyed out inside apps, so the black bars
   of a widescreen or 4:3 video can be removed here. It applies to every video and is kept when you restart the app.
-- **Choose which chats show up.** Settings → Choose sources lists the groups and channels with videos; uncheck the ones
-  you don't want on a shared TV. Unchecked ones are left out of the source list, search results, history and the forward
-  list (only on this TV). Set "New groups and channels" to hide to show only the ones you checked.
+- **Hide chats on a shared TV.** Settings → Choose sources lists the groups and channels with videos; uncheck the ones
+  that shouldn't show on the TV. They are left out of the source list, search results, history and the forward list,
+  and nothing on screen hints that anything is hidden. To watch them, open that page and choose "Show hidden until I
+  quit the app"; they are hidden again when the app is closed or goes to the background, or when you choose Lock at the
+  bottom of the source list. Set a PIN on that page and the page, and signing out of the account, ask for it first
+  (forgot it? Account → Add an account and scan your own code again: the PIN is removed). Set "New groups and channels"
+  to hide to show only the ones you checked. Only on this TV; each account has its own list and PIN. It keeps hidden
+  chats from whoever holds the remote; it isn't encryption.
 - **Forwarding.** On a video in the grid, or while it plays, press the red button (or the button with four coloured
   dots) and pick Saved Messages or one of your groups or channels; OK forwards it. Only the groups and channels you can
   post in are listed, and the one you used last is selected. The hold-OK menu has it too. Videos from a group or

@@ -74,6 +74,10 @@ var Store = (function () {
     var VKEY = mine("tg.srcShow.v1");
     function srcShow() { var v = read(VKEY, null); return v && v.ids && (v.mode === "hide" || v.mode === "only") ? v : { mode: "hide", ids: {} }; }
     function setSrcShow(v) { write(VKEY, v); }
+    /* PIN 码（issue #14 跟进，2026-12-27）：每个账号可选一个。存加了盐的散列（s 盐，h 散列）、连着输错几次（f）、锁到什么时候（until） */
+    var PINKEY = mine("tg.pin.v1");
+    function pin() { var p = read(PINKEY, null); return p && p.s && p.h ? p : null; }
+    function setPin(p) { if (p) { write(PINKEY, p); } else { try { localStorage.removeItem(PINKEY); } catch (e) {} } }
     /* 上次转发到哪（issue #8，2026-12-19）：下次打开转发列表光标落在它上面 */
     var FWDKEY = mine("tg.fwdLast.v1");
     function fwdLast() { return read(FWDKEY, null); }
@@ -214,5 +218,5 @@ var Store = (function () {
         return put("cover", key, v, 800);    // 缩略图 20–40KB，800 张 ~30MB
     }
 
-    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, fit: fit, setFit: setFit, srcShow: srcShow, setSrcShow: setSrcShow, fwdLast: fwdLast, setFwdLast: setFwdLast, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
+    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, fit: fit, setFit: setFit, srcShow: srcShow, setSrcShow: setSrcShow, pin: pin, setPin: setPin, fwdLast: fwdLast, setFwdLast: setFwdLast, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
 })();

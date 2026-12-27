@@ -107,7 +107,7 @@ TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下�
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1 / &flood=N）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / ?freezefatal= / ?prepause=1 / ?seekjank=（配 LAT=1500）/ ?nostart=1 / n_nomoov.mp4 / p_gap1s.mp4 / o_opus441.mp4 / z_zerohead.mkv，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / show / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone 只在单跑时走（会改账号），UILANG=en 英文界面）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / show / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone / pin 只在单跑时走（会改账号），UILANG=en 英文界面）
 ```
 **自测构建（--diag / --loginexpiry / --samples / --music / --forward / --fit / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
@@ -161,7 +161,8 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   **倍速下页面冻住（在前台、计时器 5 秒以上没跑）这部片子改回 1 倍**、说一声，存的不动、下一部照旧（`freezeAtRate`，issue #9）。
   **红键 / Extra（四色点那颗）转发**（网格、播放器、放歌时，菜单最后一行也是；列收藏夹和能发的群 / 频道，私聊不列；按确认之后吞掉确认键直到松开，issue #8）。
   **CSS 滤镜在电视上很贵**，模糊用小图拉伸。**设置第一项「来源栏显示哪些」**（issue #14，每个账号一份）：去掉勾的不在来源栏、搜索结果、
-  播放记录、转发列表里，「以后新出现的：不显示」= 只显示打了勾的；**往来源栏放东西走 `setRail`，列片子的地方过 `itemShown`**。→ [docs/界面.md](docs/界面.md)
+  播放记录、转发列表里，「以后新出现的：不显示」= 只显示打了勾的；**往来源栏放东西走 `setRail`，列片子的地方过 `itemShown`**。
+  1.4.1 可选 PIN 码：**来源栏里平时不留痕迹**（用户：此地无银三百两），这一页第一行临时放出来，退到后台 / 退出 / 「锁上」收回去（`relock`）。→ [docs/界面.md](docs/界面.md)
 - **界面文字**：写中文、套 `T()`（app.js）/ `tx()`（别的文件），英文在 i18n.js，**西语、葡语在 lang-es.js / lang-pt.js，加一句三张表都加**；
   `test/i18n.mjs` 卡着。**界面语言没手动选过就跟系统语言、什么都不存**
   （1.2.9 以前外国新用户第二次打开会变中文；被那样存成 zh 的一次性改回 en，`tg.lang.fix1`）。菜单里选的另记 `tg.lang.menu`：**装的安装包比 1.2.9 老、

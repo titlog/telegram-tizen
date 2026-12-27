@@ -22,6 +22,9 @@ html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; backgro
 .src.cur { color: #fff; border-left-color: #2aabee; }
 .src.focus { background: #2aabee; color: #fff; }
 .src.focus .k { color: #dff3ff; }
+/* 藏起来的放出来时（issue #14），最下面多的那一项「锁上」灰一点 */
+.src.lockbtn { color: #7d858e; }
+.src.lockbtn.focus { color: #fff; }
 
 #main { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
 /* 浏览页不要顶栏（用户 2026-10-01：不需要展示群名），群名只在左边来源栏里 */
@@ -201,6 +204,22 @@ video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; back
 #show .ai.focus .ck, #show .ai.focus .k { color: #dff1fb; }
 #show .ai.dis { color: #8b939b; }
 #show .foot { font-size: 24px; color: #6f7780; margin-top: 24px; }
+
+/* PIN 码键盘（issue #14）：盖在别的面板上，不透；四个点、一行提示、3×4 的键 */
+#pin { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: #0a0d10; display: none; }
+#pin.on { display: block; }
+#pin .box { position: absolute; left: 610px; top: 120px; width: 700px; text-align: center; }
+#pin .h { font-size: 48px; margin-bottom: 40px; }
+#pin-dots { height: 40px; }
+#pin-dots .d { display: inline-block; width: 28px; height: 28px; margin: 0 18px; border-radius: 14px; border: 3px solid #8b939b; box-sizing: border-box; }
+#pin-dots .d.on { background: #2aabee; border-color: #2aabee; }
+#pin-msg { height: 44px; margin: 20px 0 16px; font-size: 30px; color: #f0b429; }
+#pin-pad { width: 468px; margin: 0 auto; }
+#pin .pk { display: inline-block; width: 140px; height: 96px; line-height: 96px; margin: 6px; border-radius: 12px; background: #1c2128;
+           font-size: 44px; color: #e8eaed; vertical-align: top; }
+#pin .pk.w { font-size: 28px; color: #aeb4bb; }
+#pin .pk.focus { background: #2aabee; color: #fff; }
+#pin .foot { font-size: 24px; color: #6f7780; margin-top: 30px; }
 
 /* 设置：和账号页一个样子，下面两行状态 */
 #opts { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(10, 13, 16, 0.96); display: none; }

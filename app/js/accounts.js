@@ -19,7 +19,8 @@ var Accounts = (function () {
 
     var KEY = "tg.accounts.v1";
     /* 每人一份的键（退出账号时一起删） */
-    var PERSONAL = ["tg.progress.v1", "tg.lastSource.v1", "tg.srcCount.v1", "tg.webSources.v1", "tg.prefs.v1", "tg.searches.v1", "tg.webAccount.v1"];
+    var PERSONAL = ["tg.progress.v1", "tg.lastSource.v1", "tg.srcCount.v1", "tg.webSources.v1", "tg.prefs.v1", "tg.searches.v1", "tg.webAccount.v1",
+                    "tg.srcShow.v1", "tg.pin.v1"];       // 来源栏显示哪些、PIN 码（issue #14）：换了人就不能还用上一个人的
 
     function read() { try { return JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { return null; } }
     function write() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }

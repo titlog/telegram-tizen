@@ -893,7 +893,8 @@ if (!process.env.ONLY || process.env.ONLY === 'show') {
   const railBefore = await rail();
   await openShowPanel();
   const r0 = await showRows();
-  ok(await page.evaluate(() => window.__app.screen()) === 'show' && /^> (以后新出现的群和频道：显示|New groups and channels: show)/.test(r0[0]) && r0.filter(r => /\[✓\]/.test(r)).length === r0.length - 1 &&
+  const boxes = r0.filter(r => /\[(✓| )\]/.test(r)).length;
+  ok(await page.evaluate(() => window.__app.screen()) === 'show' && /^> (以后新出现的群和频道：显示|New groups and channels: show)/.test(r0[0]) && r0.filter(r => /\[✓\]/.test(r)).length === boxes && boxes === 5 &&
      r0.some(r => /视频分享群 \((群|group)\)/.test(r)) && r0.some(r => /示例站 收藏 \((网页|Web)\)/.test(r)), '设置第一项进来：第一行「以后新出现的：显示」，都打着勾：' + r0.join(' | '));
   await shot('68-show-list');
   await showGoto(/视频分享群/); await key(13); await sleep(200);
@@ -911,9 +912,9 @@ if (!process.env.ONLY || process.env.ONLY === 'show') {
   await key(10009); await sleep(300);
   /* 只显示打了勾的：现在显示着的照旧，再把除了长名字频道以外的去掉勾；搜索结果（片子在别的会话里）也不列 */
   await openShowPanel();
-  await key(13); await sleep(200);
+  await showGoto(/以后新出现的|New groups/); await key(13); await sleep(200);
   const r1 = await showRows();
-  ok(/^> (以后新出现的群和频道：不显示|New groups and channels: hide)/.test(r1[0]) && r1.some(r => /\[ \] 视频分享群/.test(r)) && r1.filter(r => /\[✓\]/.test(r)).length === r0.length - 2,
+  ok(r1.some(r => /^> (以后新出现的群和频道：不显示|New groups and channels: hide)/.test(r)) && r1.some(r => /\[ \] 视频分享群/.test(r)) && r1.filter(r => /\[✓\]/.test(r)).length === boxes - 1,
      '换成「以后新出现的：不显示」，勾还是原样：' + r1.join(' | '));
   for (const re of [/示例站 收藏/, /^ *\[✓\] Test/, /音乐频道/]) { await showGoto(re); await key(13); await sleep(150); }
   const r2 = await showRows();
@@ -940,14 +941,145 @@ if (!process.env.ONLY || process.env.ONLY === 'show') {
   await shot('71-show-none');
   /* 改回来：以后新出现的显示、全打勾 */
   await openShowPanel();
-  await key(13); await sleep(200);
+  await showGoto(/以后新出现的|New groups/); await key(13); await sleep(200);
   for (let i = 0; i < 8; i++) { const rs = await showRows(), j = rs.findIndex(r => /\[ \]/.test(r)); if (j < 0) break; await showGoto(new RegExp('^..' + rs[j].slice(2).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$')); await key(13); await sleep(150); }
   const r3 = await showRows();
   await key(10009); await sleep(300); await key(10009); await sleep(1500);
-  ok(/^..(以后新出现的群和频道：显示|New groups and channels: show)/.test(r3[0]) && !r3.some(r => /\[ \]/.test(r)) && (await rail()).some(x => /视频分享群/.test(x)) && (await page.evaluate(() => document.querySelectorAll('.card').length)) > 0,
+  ok(r3.some(r => /^..(以后新出现的群和频道：显示|New groups and channels: show)/.test(r)) && !r3.some(r => /\[ \]/.test(r)) && (await rail()).some(x => /视频分享群/.test(x)) && (await page.evaluate(() => document.querySelectorAll('.card').length)) > 0,
      '改回来：都打勾、来源栏又全了、网格有片子：' + (await rail()).join(' | ') + ' ‖ ' + r3.join(' | ') + ' ‖ 网格 ' + await page.evaluate(() => document.querySelectorAll('.card').length) + ' 张，' + await txt('#src-title') + '，' + await txt('#empty'));
   const lg = (await ring()).split('\n').filter(l => /来源栏显示哪些|来源栏藏起来|只显示打了勾/.test(l)).map(l => l.replace(/^.* app: /, ''));
   ok(lg.length >= 3 && !lg.some(l => /视频分享群|特别长/.test(l)), '日志里只有数目、没有名字：' + lg.slice(0, 4).join(' / '));
+}
+
+/* ---------- 藏起来的、PIN 码（ONLY=pin；issue #14 跟进）：来源栏最下面「藏起来的」放出来 / 收回去；设 PIN（屏幕键盘、数字键）；
+ * 退到后台收回去、正在放的藏起来的片子关掉；进勾选表、退出账号要 PIN；输错 5 次锁 1 分钟；忘了 PIN：添加账号扫本人的码就去掉。
+ * 会添加账号（stub 的 tg-session-2 是妈妈、tg-session-3 又是爸爸），只在单跑时走 ---------- */
+if (process.env.ONLY === 'pin') {
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const rail = () => page.evaluate(() => [...document.querySelectorAll('#rail-list .src')].map(e => e.textContent));
+  const scr = () => page.evaluate(() => window.__app.screen());
+  const toRailItem = async (re, press = true) => {
+    await key(37, 4); await key(40, 30);
+    for (let i = 0; i < 16 && !re.test(await txt('#rail-list .src.focus') || ''); i++) await key(38);
+    if (press) { await key(13); await sleep(1200); }
+  };
+  const pinState = () => page.evaluate(() => ({ on: document.getElementById('pin').classList.contains('on'), title: document.getElementById('pin-title').textContent,
+    dots: document.querySelectorAll('#pin-dots .d.on').length, msg: document.getElementById('pin-msg').textContent }));
+  const PAD = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'cancel'];
+  const padTo = async (d) => {
+    const want = PAD.indexOf(d), cur = await page.evaluate(() => [...document.querySelectorAll('#pin .pk')].findIndex(e => e.classList.contains('focus')));
+    const dr = Math.floor(want / 3) - Math.floor(cur / 3), dc = want % 3 - cur % 3;
+    await key(dr > 0 ? 40 : 38, Math.abs(dr)); await key(dc > 0 ? 39 : 37, Math.abs(dc)); await key(13);
+  };
+  const typePad = async (code) => { for (const d of code) await padTo(d); await sleep(300); };
+  const typeNum = async (code) => { for (const d of code) await key(48 + +d); await sleep(300); };
+  const showRowsT = () => page.evaluate(() => [...document.querySelectorAll('#show .ai')].map(e => (e.classList.contains('focus') ? '> ' : '  ') + e.textContent));
+  const showGoto = async (re) => { const rs = await showRowsT(), i = rs.findIndex(r => re.test(r)), c = rs.findIndex(r => r.startsWith('> ')); if (i !== c) await key(i > c ? 40 : 38, Math.abs(i - c)); await sleep(100); };
+  const toShow = async () => { await toRailItem(/^(设置|Settings)/); await sleep(200); await key(13); await sleep(400); };
+  const background = async () => {
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await sleep(800);
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await sleep(1500);
+  };
+  const CH = /特别长的频道/;
+  const noTrace = (r) => !r.some(x => /藏起来|已藏|锁上|[Hh]idden|Lock/.test(x));
+  /* 1. 藏起长名字的频道（片子都在它里面，chat 2），没设 PIN：来源栏里看不出藏了东西；勾选表第一行「显示藏起来的」放出来、最下面「收起藏起来的」收回去 */
+  await toRailItem(CH);
+  await toShow();
+  await showGoto(CH); await key(13); await sleep(200);
+  await key(10009); await sleep(300); await key(10009); await sleep(1500);
+  const r1 = await rail();
+  ok(!r1.some(x => CH.test(x)) && noTrace(r1) && !CH.test(await txt('#src-title') || ''), '藏了之后：来源栏没有它、也看不出藏了东西，网格换了来源：' + r1.join(' | '));
+  await toShow();
+  const sr = await showRowsT();
+  ok(/^> (显示藏起来的，直到退出应用|Show hidden until I quit the app)/.test(sr[0]), '勾选表第一行是「显示藏起来的」，光标在它上面：' + sr.slice(0, 3).join(' | '));
+  await key(13); await sleep(1500);
+  const r2 = await rail(), f2 = await txt('#rail-list .src.focus');
+  ok(await scr() === 'home' && CH.test(f2) && r2.some(x => /^(收起藏起来的|Hide them again)$/.test(x)) && !r2.some(x => /已藏|hidden/.test(x)) && /放出来了（没设 PIN）/.test(await ring()),
+     '没设 PIN：按一下就回到来源栏，放出来了（不标「已藏」），光标落在它上面，最下面一项「收起藏起来的」：' + r2.join(' | '));
+  await shot('72-hidden-revealed');
+  await toRailItem(/^(收起藏起来的|Hide them again)$/);
+  ok(!(await rail()).some(x => CH.test(x)) && noTrace(await rail()), '收起来：又没了，「收起藏起来的」那项也没了');
+  /* 2. 设 PIN：屏幕键盘输一遍、数字键再输一遍；之后设置那一项不写藏了几个 */
+  await toShow();
+  await showGoto(/设一个 PIN 码|Set a PIN/); await key(13); await sleep(300);
+  const p0 = await pinState();
+  await typePad('12');
+  await shot('73-pin-pad');
+  await typePad('34');
+  const p1 = await pinState();
+  await typeNum('1234');
+  const p2 = await pinState(), rows2 = await showRowsT();
+  ok(p0.on && /设一个 PIN 码（4 位数字）|Set a PIN \(4 digits\)/.test(p0.title) && /再输一次|Enter it again/.test(p1.title) && !p2.on && await scr() === 'show' &&
+     rows2.some(r => /改 PIN 码|Change PIN/.test(r)) && rows2.some(r => /去掉 PIN 码|Remove PIN/.test(r)) && await page.evaluate(() => !!Store.pin()),
+     `设 PIN：「${p0.title}」→「${p1.title}」→ 存了，回到勾选表，提示「${await txt('#toast')}」`);
+  ok(await page.evaluate(() => !/1234/.test(localStorage.getItem(Accounts.scope('tg.pin.v1'))) ), '本地存的不是明文：' + await page.evaluate(() => localStorage.getItem(Accounts.scope('tg.pin.v1'))));
+  await key(10009); await sleep(300);
+  const optRow = await txt('#opts-list .ai');
+  ok(!/藏起来|只显示|hidden|only/.test(optRow), '设了 PIN：设置那一项不写藏了几个：' + optRow);
+  await key(10009); await sleep(500);
+  /* 3. 退到后台：输过的 PIN 作废；进勾选表要 PIN，输错一次、再输对，再「显示藏起来的」 */
+  await background();
+  ok(/藏起来的收回去了（应用退到后台）/.test(await ring()), '退到后台：收回去了');
+  await toShow();
+  const p3 = await pinState();
+  await typeNum('0000');
+  const p4 = await pinState();
+  await typePad('1234'); await sleep(500);
+  const s3 = await scr();
+  await key(13); await sleep(1500);
+  const r3 = await rail();
+  ok(p3.on && /^(输入 PIN 码|Enter your PIN)$/.test(p3.title) && /还能试 4 次|4 tries left/.test(p4.msg) && s3 === 'show' && r3.some(x => CH.test(x)) && r3.some(x => /^(锁上|Lock)$/.test(x)),
+     `设了 PIN：勾选表先要输（「${p3.title}」），输错「${p4.msg}」，输对进去、「显示藏起来的」放出来，最下面一项「锁上」：` + r3.join(' | '));
+  await shot('74-revealed-lock');
+  /* 4. 放着藏起来的频道里的片子退到后台：片子关掉、网格换走、「锁上」没了 */
+  await toRailItem(CH);
+  await key(13); await sleep(3500);
+  const wasPlaying = await scr();
+  await background();
+  ok(wasPlaying === 'player' && await scr() === 'home' && !CH.test(await txt('#src-title') || '') && /正在放的是藏起来的群里的，关掉/.test(await ring()) && noTrace(await rail()),
+     `放着藏起来的片子退到后台：${wasPlaying} → ${await scr()}，网格是「${await txt('#src-title')}」，来源栏又看不出来了`);
+  /* 5. 「锁上」：放出来、按来源栏最下面的「锁上」 */
+  await toShow(); await typeNum('1234'); await sleep(400); await key(13); await sleep(1500);
+  await toRailItem(/^(锁上|Lock)$/);
+  ok(!(await rail()).some(x => CH.test(x)) && noTrace(await rail()) && /藏起来的收回去了（来源栏里按了锁上）/.test(await ring()), '按「锁上」：收回去了：' + (await rail()).join(' | ') + ' ‖ ' + (await ring()).split('\n').filter(l => /收回去|放出来/.test(l)).slice(-3).join(' / '));
+  /* 6. 进勾选表、退出账号都要 PIN；返回取消 */
+  await toShow();
+  const p5 = await pinState();
+  await key(10009); await sleep(300);
+  const s5 = await scr();
+  await key(10009); await sleep(300);
+  await toRailItem(/^(账号|Account)/); await sleep(300);
+  const ar = await page.evaluate(() => [...document.querySelectorAll('#acct .ai')].map(e => e.textContent));
+  await key(40, ar.length); await key(13); await sleep(300);
+  const p6 = await pinState();
+  await key(10009); await sleep(300);
+  ok(p5.on && s5 === 'opts' && p6.on && /退出这个账号|sign out/.test(p6.title) && await scr() === 'acct',
+     `勾选表要 PIN（返回回到设置），退出账号也要（「${p6.title}」，返回回到账号页）`);
+  await key(10009); await sleep(300);
+  /* 连着错 5 次：锁 1 分钟，这时输对也不行 */
+  await toShow();
+  for (let i = 0; i < 5; i++) await typeNum('0000');
+  const p7 = await pinState();
+  await typeNum('1234');
+  const p8 = await pinState();
+  ok(/60 秒后再试|in 60 s/.test(p7.msg) && p8.on && /秒后再试| s$/.test(p8.msg) && await scr() === 'pin' && await page.evaluate(() => Store.pin().until > Date.now()),
+     `错 5 次：「${p7.msg}」，再输对的也不进：「${p8.msg}」`);
+  await key(10009); await sleep(300); await key(10009); await sleep(300);
+  await page.evaluate(() => { const p = Store.pin(); p.until = 0; Store.setPin(p); });
+  /* 7. 忘了 PIN：添加账号（妈妈）、切回爸爸、再添加扫的是爸爸 → 爸爸的 PIN 去掉 */
+  const acctGo = async (re) => { const r = await page.evaluate(() => [...document.querySelectorAll('#acct .ai')].map(e => (e.classList.contains('focus') ? '> ' : '  ') + e.textContent));
+    const cur = r.findIndex(x => x.startsWith('> ')), want = r.findIndex(x => re.test(x)); await key(want > cur ? 40 : 38, Math.abs(want - cur)); await key(13); };
+  await toRailItem(/^(账号|Account)/); await sleep(300); await acctGo(/添加账号|Add an account/); await sleep(5500);
+  await toRailItem(/^(账号|Account)/); await sleep(300); await acctGo(/爸爸/); await sleep(3500);
+  ok(await page.evaluate(() => !!Store.pin()), '切回爸爸：PIN 还在');
+  await toRailItem(/^(账号|Account)/); await sleep(300); await acctGo(/添加账号|Add an account/); await sleep(6000);
+  ok(await page.evaluate(() => !Store.pin() && Accounts.active().name === '爸爸') && /PIN 码去掉了|removed its PIN/.test(await txt('#toast')) && /的 PIN 码去掉了（扫码的就是本人）/.test(await ring()),
+     `添加账号扫的是爸爸自己：切回爸爸、PIN 去掉了，提示「${await txt('#toast')}」`);
+  const lg = (await ring()).split('\n').filter(l => /PIN|藏起来的/.test(l)).map(l => l.replace(/^.* app: /, ''));
+  ok(!lg.some(l => /特别长|视频分享|1234|0000/.test(l)), '日志里没有名字、没有 PIN：' + lg.slice(-6).join(' / '));
 }
 
 if (!process.env.ONLY || process.env.ONLY === 'report') {

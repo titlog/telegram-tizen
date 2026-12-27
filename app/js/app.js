@@ -156,7 +156,11 @@
             await TG.logout();
             Accounts.remove(acct.id);
             Accounts.switchTo(dup.id);
-            Store.once(T("这个账号已经在这台电视上了，切到了它"));
+            /* 忘了 PIN 的出路（issue #14）：扫得了这个人的码就是他本人，他的 PIN 去掉 */
+            var pinKey0 = Accounts.scope("tg.pin.v1", dup.id), hadPin = false;
+            try { hadPin = !!localStorage.getItem(pinKey0); localStorage.removeItem(pinKey0); } catch (e) {}
+            if (hadPin) { R(dup.id + " 的 PIN 码去掉了（扫码的就是本人）"); }
+            Store.once(hadPin ? T("这个账号已经在这台电视上了，切到了它；它的 PIN 码去掉了") : T("这个账号已经在这台电视上了，切到了它"));
             location.reload();
             return;
         }
@@ -448,7 +452,8 @@
         var sx = { id: "__search", title: S.src && S.src.kind === "search" ? T("搜索：{0}", S.src.query) : T("搜索"), kind: "" };
         var hx = { id: "__history", title: T("播放记录"), kind: "history" };
         var a = Accounts.active();
-        return [sx, hx].concat(S.sources, [{ id: "__acct", title: a.name ? T("账号：{0}", a.name) : T("账号"), kind: "" },
+        var lk = lockItem();
+        return [sx, hx].concat(S.sources, lk ? [lk] : [], [{ id: "__acct", title: a.name ? T("账号：{0}", a.name) : T("账号"), kind: "" },
                                        { id: "__opts", title: T("设置"), kind: "" },
                                        { id: "__lang", title: LANG_ITEM[I18n.lang] || "Language", kind: "" }]);
     }
@@ -458,7 +463,7 @@
         var list = railItems(), html = "";
         list.forEach(function (s, i) {
             var cur = S.src && (s.id === S.src.id || (s.id === "__search" && S.src.kind === "search"));
-            var cls = "src" + (cur ? " cur" : "") + (S.zone === "rail" && i === S.railFocus ? " focus" : "");
+            var cls = "src" + (cur ? " cur" : "") + (s.id === "__lock" ? " lockbtn" : "") + (S.zone === "rail" && i === S.railFocus ? " focus" : "");
             html += "<div class='" + cls + "'>" + (KIND[s.kind] ? "<span class='k'>" + KIND[s.kind] + "</span>" : "") + esc(s.title) + "</div>";
         });
         $("rail-list").innerHTML = html;
@@ -757,14 +762,21 @@
         drawOpts();
     }
 
-    /* ---------- 来源栏显示哪些（issue #14，2026-12-27）：设置里进来，每个账号一份、只在这台电视上，手机上不变 ----------
-     * 一家人共用的电视上，不想把私人的群、频道都摆在来源栏里，或者只看一个频道。去掉勾的不出现在来源栏、搜索结果、播放记录、
-     * 转发列表里，它里面发的网页列表也不列。「以后新出现的：不显示」= 只显示打了勾的（Store.srcShow 的 mode "only"）。 */
+    /* ---------- 来源栏显示哪些、PIN 码（issue #14，2026-12-27）：设置里进来，每个账号一份、只在这台电视上，手机上不变 ----------
+     * 一家人共用的电视上，不想把私人的群、频道都摆在来源栏里，或者只看一个频道。去掉勾的（藏起来的）不出现在来源栏、搜索结果、播放记录、
+     * 转发列表里，它里面发的网页列表也不列。「以后新出现的：不显示」= 只显示打了勾的（Store.srcShow 的 mode "only"）。
+     * 1.4.0 只能藏，谁都能进设置打回勾、自己想看也得进设置（用户 12-27：从实际想想）。1.4.1：可以设一个 PIN 码（Store.pin），设了之后
+     * 进这一页、退出这个账号都要先输；这一页第一行「显示藏起来的，直到退出应用」临时放出来，应用退到后台、退出就收回去（relock）。
+     * 来源栏里平时不留痕迹：没有「藏起来的」那一项、不标「已藏」、设了 PIN 的设置那一项不写藏了几个（用户：此地无银三百两）；
+     * 放出来之后最下面才有一项「锁上」。这只防拿着遥控器的人，不是加密。 */
     S.show = Store.srcShow();
     S.srcAll = [];          // 能管的：有视频的会话 + 显示着的群里发的网页列表（藏起来的也在）
     S.srcChats = null;      // 有视频的会话（loadSources 取到之前是 null）
     S.showPick = null;
-    function shown(id) { return (S.show.mode === "only") === !!S.show.ids[id]; }
+    S.revealed = false;     // 藏起来的这次放出来了
+    S.authed = false;       // 这次输对过 PIN
+    function kept(id) { return (S.show.mode === "only") === !!S.show.ids[id]; }      // 打着勾（没藏）
+    function shown(id) { return S.revealed || kept(id); }
     function itemShown(it) { var c = it && it.msg && it.msg.chat; return !(c && c.id) || shown(c.id); }
     /* 网页列表（群里发的收藏、分类链接）排最前面，再是有视频的会话；藏起来的拿掉 */
     function setRail(chats) {
@@ -773,28 +785,100 @@
         S.sources = S.srcAll.filter(function (s) { return shown(s.id); });
         if (S.showPick) { drawShow(); }
     }
-    function hiddenCount() { return S.srcAll.filter(function (s) { return !shown(s.id); }).length; }
+    function hiddenCount() { return S.srcAll.filter(function (s) { return !kept(s.id); }).length; }
+    function keptCount() { return S.srcAll.filter(function (s) { return kept(s.id); }).length; }
     function showNote() {
-        if (S.show.mode === "only") { return "，来源栏只显示打了勾的 " + S.sources.length + " 个"; }
         var n = hiddenCount();
-        return n ? "，来源栏藏起来 " + n + " 个" : "";
+        return (S.show.mode === "only" ? "，来源栏只显示打了勾的 " + keptCount() + " 个" : n ? "，来源栏藏起来 " + n + " 个" : "") +
+               (n && Store.pin() ? "（设了 PIN）" : "") + (S.revealed ? "，这会儿放出来了" : "");
     }
     function showSummary() {
-        if (S.show.mode === "only") { return T("（只显示 {0} 个）", S.sources.length); }
+        if (Store.pin()) { return ""; }        // 设了 PIN：不写藏了几个
+        if (S.show.mode === "only") { return T("（只显示 {0} 个）", keptCount()); }
         var n = hiddenCount();
         return n ? T("（藏起来 {0} 个）", n) : "";
     }
-    function hiddenAllText() { return T("来源栏里的群和频道都藏起来了。<br>按 ← 打开来源栏，到「设置」→「来源栏显示哪些」里打勾。"); }
+    function hiddenAllText() {
+        return Store.pin() ? T("来源栏里没有要显示的群和频道。") : T("来源栏里的群和频道都藏起来了。<br>按 ← 打开来源栏，到「设置」→「来源栏显示哪些」里打勾。");
+    }
+    /* 放出来的时候，来源栏最下面一项「锁上」（没设 PIN 的叫「收起藏起来的」）；平时没有 */
+    function lockItem() {
+        if (!S.revealed) { return null; }
+        return { id: "__lock", title: Store.pin() ? T("锁上") : T("收起藏起来的"), kind: "" };
+    }
+    /* 放出来 / 收回去之后：来源栏、网格跟着变。正在看的来源藏起来了，换到第一个显示的会话（同开机，网页列表不先开：有的要登录）；
+     * 搜索结果、播放记录按新的重新列 */
+    function afterShowChange() {
+        if (S.srcChats) { setRail(S.srcChats); }
+        S.railFocus = Math.max(0, Math.min(S.railFocus, railItems().length - 1));
+        renderRail();
+        var first = S.sources.filter(function (x) { return x.kind !== "web"; })[0] || S.sources[0];
+        if (!S.src) { if (first) { openSource(first); } return; }
+        if (S.src.kind === "search" || S.src.kind === "history") { openSource(S.src); return; }
+        if (shown(S.src.id)) { return; }
+        if (first) { openSource(first); return; }
+        S.gen++;
+        S.src = null; S.items = []; S.next = undefined; S.total = 0; S.focus = 0; S.gridOff = 0; S.loading = false;
+        $("src-title").textContent = "";
+        $("src-sub").textContent = "";
+        renderGrid();
+        renderRail();
+        $("empty").innerHTML = hiddenAllText();
+    }
+    /* 勾选表第一行「显示藏起来的」：放出来，关掉这一页和设置，回到来源栏、光标落在放出来的第一个上 */
+    function reveal() {
+        S.revealed = true;
+        R("藏起来的 " + hiddenCount() + " 个放出来了（" + (Store.pin() ? "输过 PIN" : "没设 PIN") + "）");
+        if (S.showPick) { closeShow(true); }
+        if (S.screen === "opts") { closeOpts(); }
+        afterShowChange();
+        S.zone = "rail";
+        var i = railItems().findIndex(function (x) { return typeof x.id !== "string" || x.id.indexOf("__") !== 0 ? !kept(x.id) : false; });
+        S.railFocus = i >= 0 ? i : S.railFocus;
+        renderRail();
+        updateFocus();
+    }
+    /* 收回去：放出来的、输过的 PIN 都作废。正在放 / 正在听的是藏起来的群里的，关掉；这一页（勾选表）、转发列表、PIN 键盘开着的也关掉 */
+    function relock(why) {
+        if (!S.revealed && !S.authed) { return; }
+        S.revealed = false;
+        S.authed = false;
+        R("藏起来的收回去了（" + why + "）");
+        if (S.pin) { closePin(false); }
+        if (S.fwd) { closeFwd(); }
+        if (S.showPick) { closeShow(true); }
+        if (S.screen === "player" && S.playing && !itemShown(S.playing)) { R("正在放的是藏起来的群里的，关掉"); finishPlayback(false); }
+        if (S.mu.item && !itemShown(S.mu.item)) {
+            stopMusic("藏起来的收回去了");
+            if (S.screen === "music") { closeMusic(); }
+        }
+        afterShowChange();
+    }
     var SHOW_ROWS = 7;      // 一屏几行（#show-wrap 的高度 / 每行 84px）
     function showRows() {
-        var rows = [{ mode: true, label: S.show.mode === "only" ? T("以后新出现的群和频道：不显示") : T("以后新出现的群和频道：显示") }];
+        var rows = [];
+        if (hiddenCount()) {
+            rows.push({ reveal: true, label: !S.revealed ? T("显示藏起来的，直到退出应用") : Store.pin() ? T("锁上") : T("收起藏起来的") });
+        }
+        rows.push({ mode: true, label: S.show.mode === "only" ? T("以后新出现的群和频道：不显示") : T("以后新出现的群和频道：显示") });
+        if (Store.pin()) {
+            rows.push({ pin: "set", label: T("改 PIN 码") });
+            rows.push({ pin: "clear", label: T("去掉 PIN 码") });
+        } else {
+            rows.push({ pin: "set", label: T("设一个 PIN 码…") });
+        }
         if (!S.srcAll.length) { rows.push({ dis: true, label: S.srcChats ? T("还没有有视频的群和频道") : T("正在读取你的群和频道…") }); }
-        S.srcAll.forEach(function (x) { rows.push({ id: x.id, kind: x.kind, label: x.title, ck: shown(x.id) }); });
+        S.srcAll.forEach(function (x) { rows.push({ id: x.id, kind: x.kind, label: x.title, ck: kept(x.id) }); });
         return rows;
     }
+    /* 设了 PIN 的：先输（这次输过的不再问） */
     function openShow() {
+        if (Store.pin() && !S.authed) { openPin("check", T("输入 PIN 码"), openShowNow, "opts"); return; }
+        openShowNow();
+    }
+    function openShowNow() {
         S.screen = "show";
-        S.showPick = { focus: 0, rows: [], before: JSON.stringify(S.show) };
+        S.showPick = { focus: 0, rows: [], before: JSON.stringify(S.show), clearAt: 0 };
         drawShow();
         $("show").classList.add("on");
     }
@@ -806,15 +890,16 @@
         var top = Math.max(0, Math.min(p.focus - 3, p.rows.length - SHOW_ROWS));
         $("show-list").innerHTML = p.rows.map(function (r, i) {
             var k = r.kind === "channel" ? T("频道") : r.kind === "group" ? T("群") : r.kind === "user" ? T("私聊") : r.kind === "web" ? T("网页") : "";
-            return "<div class='ai" + (r.mode ? " mode" : "") + (r.dis ? " dis" : "") + (i === p.focus && !r.dis ? " focus" : "") + "'>" +
-                   (r.mode ? "" : "<span class='ck'>" + (r.ck ? "✓" : "") + "</span>") + (k ? "<span class='k'>" + esc(k) + "</span>" : "") + esc(r.label) + "</div>";
+            var plain = r.mode || r.pin || r.reveal;
+            return "<div class='ai" + (plain ? " mode" : "") + (r.dis ? " dis" : "") + (i === p.focus && !r.dis ? " focus" : "") + "'>" +
+                   (plain ? "" : "<span class='ck'>" + (r.ck ? "✓" : "") + "</span>") + (k ? "<span class='k'>" + esc(k) + "</span>" : "") + esc(r.label) + "</div>";
         }).join("");
         $("show-list").style.transform = "translateY(" + (-top * 84) + "px)";
     }
     /* 换「以后新出现的」：现在列着的照现在的样子显示 / 藏起来，换一种记法 */
     function setShowMode(m) {
         var ids = {};
-        S.srcAll.forEach(function (x) { if (shown(x.id) === (m === "only")) { ids[x.id] = 1; } });
+        S.srcAll.forEach(function (x) { if (kept(x.id) === (m === "only")) { ids[x.id] = 1; } });
         S.show = { mode: m, ids: ids };
     }
     function showKey(k) {
@@ -828,35 +913,146 @@
             return;
         }
         if (k !== 13 || !r || r.dis) { return; }
+        if (r.reveal) { if (S.revealed) { relock(Store.pin() ? "勾选表里按了锁上" : "勾选表里按了收起藏起来的"); } else { reveal(); } return; }
+        if (r.pin === "set") {
+            var had = !!Store.pin();
+            openPin("set", had ? T("输入新的 PIN 码（4 位数字）") : T("设一个 PIN 码（4 位数字）"), function () {
+                R(had ? "改了 PIN 码" : "设了 PIN 码");
+                toast(had ? T("PIN 码改好了") : T("PIN 码设好了：进这一页、退出这个账号都要先输"), 5000);
+                drawShow();
+            }, "show");
+            return;
+        }
+        if (r.pin === "clear") {
+            /* 按两下才去掉 */
+            if (Date.now() - p.clearAt > 3000) { p.clearAt = Date.now(); toast(T("再按一次确认键，去掉 PIN 码")); return; }
+            p.clearAt = 0;
+            Store.setPin(null);
+            R("去掉了 PIN 码");
+            toast(T("PIN 码去掉了"));
+            drawShow();
+            return;
+        }
         if (r.mode) { setShowMode(S.show.mode === "only" ? "hide" : "only"); }
         else if (S.show.ids[r.id]) { delete S.show.ids[r.id]; }
         else { S.show.ids[r.id] = 1; }
         Store.setSrcShow(S.show);
         if (S.srcChats) { setRail(S.srcChats); } else { drawShow(); }
     }
-    function closeShow() {
+    /* quiet：叫的人（reveal / relock）自己接着调 afterShowChange */
+    function closeShow(quiet) {
         var p = S.showPick;
         S.showPick = null;
         $("show").classList.remove("on");
         S.screen = "opts";
         drawOpts();
         if (JSON.stringify(S.show) === p.before) { return; }
-        R("来源栏显示哪些：" + (S.show.mode === "only" ? "只显示打了勾的 " + S.sources.length + " 个" : "藏起来 " + hiddenCount() + " 个") + "（能管的 " + S.srcAll.length + " 个）");
-        S.railFocus = Math.min(S.railFocus, railItems().length - 1);
-        renderRail();
-        /* 搜索结果、播放记录按新的重新列；正在看的来源藏起来了，换到第一个显示的会话（同开机，网页列表不先开：有的要登录） */
-        var first = S.sources.filter(function (x) { return x.kind !== "web"; })[0] || S.sources[0];
-        if (!S.src) { if (first) { openSource(first); } return; }
-        if (S.src.kind === "search" || S.src.kind === "history") { openSource(S.src); return; }
-        if (shown(S.src.id)) { return; }
-        if (first) { openSource(first); return; }
-        S.gen++;
-        S.src = null; S.items = []; S.next = undefined; S.total = 0; S.focus = 0; S.gridOff = 0; S.loading = false;
-        $("src-title").textContent = "";
-        $("src-sub").textContent = "";
-        renderGrid();
-        renderRail();
-        $("empty").innerHTML = hiddenAllText();
+        R("来源栏显示哪些：" + (S.show.mode === "only" ? "只显示打了勾的 " + keptCount() + " 个" : "藏起来 " + hiddenCount() + " 个") + "（能管的 " + S.srcAll.length + " 个）");
+        if (!quiet) { afterShowChange(); }
+    }
+
+    /* ---------- PIN 码键盘（issue #14 跟进，2026-12-27）----------
+     * 屏幕上 3×4 的数字键盘，方向键 + 确认（大多数三星遥控器没有数字键）；有数字键的直接按。4 位，输满就判。
+     * check：对了 S.authed、回调；连着错 5 次锁 1 分钟（记在本地，重开应用也还锁着）。set：输两遍一样的才存。
+     * 散列：盐 + FNV-1a 来回 2000 遍 —— 4 位数字本来就挡不住有电脑的人，只是不在本地存明文 */
+    S.pin = null;
+    var PIN_PAD = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "cancel"], PIN_FAILS = 5, PIN_LOCK_MS = 60000;
+    try { ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].forEach(function (n) { tizen.tvinputdevice.registerKey(n); }); } catch (e) {}
+    function pinHash(salt, code) {
+        var h = 0x811c9dc5, s = salt + ":" + code, r, i;
+        for (r = 0; r < 2000; r++) {
+            for (i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+            h ^= r;
+        }
+        return ("0000000" + h.toString(16)).slice(-8);
+    }
+    /* back：键盘关掉之后回到哪个画面（默认现在这个） */
+    function openPin(mode, title, onOk, back) {
+        S.pin = { mode: mode, title: title, step: 1, digits: "", first: "", focus: 4, msg: "", ok: onOk, back: back || S.screen };
+        S.screen = "pin";
+        var p = Store.pin();
+        if (mode === "check" && p && p.until > Date.now()) { S.pin.msg = T("错太多次了，{0} 秒后再试", Math.ceil((p.until - Date.now()) / 1000)); }
+        drawPin();
+        $("pin").classList.add("on");
+    }
+    function closePin(ok) {
+        var p = S.pin;
+        if (!p) { return; }
+        S.pin = null;
+        $("pin").classList.remove("on");
+        S.screen = p.back;
+        if (ok && p.ok) { p.ok(); }
+    }
+    function drawPin() {
+        var p = S.pin, dots = "";
+        for (var i = 0; i < 4; i++) { dots += "<span class='d" + (i < p.digits.length ? " on" : "") + "'></span>"; }
+        $("pin-title").textContent = p.mode === "set" && p.step === 2 ? T("再输一次") : p.title;
+        $("pin-dots").innerHTML = dots;
+        $("pin-msg").textContent = p.msg;
+        $("pin-pad").innerHTML = PIN_PAD.map(function (x, i) {
+            var lab = x === "del" ? T("删除") : x === "cancel" ? T("取消") : x;
+            return "<div class='pk" + (x.length > 1 ? " w" : "") + (i === p.focus ? " focus" : "") + "'>" + esc(lab) + "</div>";
+        }).join("");
+    }
+    function pinKey(k) {
+        var p = S.pin;
+        if (k === 10009) { R("PIN 码：取消"); closePin(false); return; }
+        if (k === 37 && p.focus % 3) { p.focus--; }
+        else if (k === 39 && p.focus % 3 < 2) { p.focus++; }
+        else if (k === 38 && p.focus >= 3) { p.focus -= 3; }
+        else if (k === 40 && p.focus < 9) { p.focus += 3; }
+        else if (k === 13) {
+            var x = PIN_PAD[p.focus];
+            if (x === "cancel") { R("PIN 码：取消"); closePin(false); return; }
+            if (x === "del") { p.digits = p.digits.slice(0, -1); }
+            else { pinDigit(x); return; }
+        }
+        else if (k >= 48 && k <= 57) { pinDigit(String(k - 48)); return; }
+        else if (k >= 96 && k <= 105) { pinDigit(String(k - 96)); return; }
+        else { return; }
+        drawPin();
+    }
+    function pinDigit(d) {
+        var p = S.pin, rec = Store.pin();
+        if (p.mode === "check" && rec && rec.until > Date.now()) {
+            p.msg = T("错太多次了，{0} 秒后再试", Math.ceil((rec.until - Date.now()) / 1000));
+            drawPin();
+            return;
+        }
+        p.msg = "";
+        p.digits += d;
+        if (p.digits.length < 4) { drawPin(); return; }
+        var code = p.digits;
+        p.digits = "";
+        if (p.mode === "set") {
+            if (p.step === 1) { p.first = code; p.step = 2; drawPin(); return; }
+            if (code !== p.first) { p.step = 1; p.first = ""; p.msg = T("两次不一样，重新输"); drawPin(); return; }
+            var salt = Math.random().toString(16).slice(2, 10);
+            Store.setPin({ s: salt, h: pinHash(salt, code), f: 0, until: 0 });
+            S.authed = true;
+            closePin(true);
+            return;
+        }
+        if (!rec) { S.authed = true; closePin(true); return; }      // 别处刚去掉了 PIN
+        if (pinHash(rec.s, code) === rec.h) {
+            rec.f = 0; rec.until = 0;
+            Store.setPin(rec);
+            S.authed = true;
+            R("PIN 码输对了");
+            closePin(true);
+            return;
+        }
+        rec.f = (rec.f || 0) + 1;
+        if (rec.f >= PIN_FAILS) {
+            rec.f = 0;
+            rec.until = Date.now() + PIN_LOCK_MS;
+            p.msg = T("错太多次了，{0} 秒后再试", PIN_LOCK_MS / 1000);
+        } else {
+            p.msg = T("PIN 码不对，还能试 {0} 次", PIN_FAILS - rec.f);
+        }
+        Store.setPin(rec);
+        R("PIN 码输错了（" + (rec.until > Date.now() ? "锁 1 分钟" : "连着第 " + rec.f + " 次") + "）");
+        drawPin();
     }
 
     function acctName(a, i) { return a.name || T("账号 {0}", i + 1); }
@@ -934,6 +1130,8 @@
     /* 退出：按两下。先让 Telegram 作废这个会话（手机上「设备」里那条也没了），再从电视上拿掉这个人的记录 */
     function signOut() {
         var cur = Accounts.active();
+        /* 设了 PIN 的账号退出要先输（不然谁都能把它登出）。忘了 PIN：「添加账号」扫这个人自己的码，PIN 就去掉了（见 boot 里的 dup） */
+        if (Store.pin() && !S.authed) { openPin("check", T("输入 PIN 码，退出这个账号"), function () { S.acct.outAt = Date.now(); toast(T("再按一次确认，退出 {0}", acctName(cur, Accounts.list().indexOf(cur)))); }, "acct"); return; }
         if (Date.now() - S.acct.outAt > 3000) { S.acct.outAt = Date.now(); toast(T("再按一次确认，退出 {0}", acctName(cur, Accounts.list().indexOf(cur)))); return; }
         R("退出账号 " + cur.id + "（" + Diag.priv(cur.name) + "）");
         TG.logout().then(function () { Accounts.remove(cur.id); location.reload(); });
@@ -2552,6 +2750,7 @@
                 if (s.id === "__lang") { S.zone = "grid"; renderRail(); updateFocus(); openLang(); return; }
                 if (s.id === "__acct") { S.zone = "grid"; renderRail(); updateFocus(); openAcct(); return; }
                 if (s.id === "__opts") { S.zone = "grid"; renderRail(); updateFocus(); openOpts(); return; }
+                if (s.id === "__lock") { relock(Store.pin() ? "来源栏里按了锁上" : "来源栏里按了收起藏起来的"); return; }
                 S.zone = "grid";
                 openSource(s);
             }
@@ -2647,6 +2846,7 @@
         var k = e.keyCode;
         /* 转发列表里按确认之后，那一下的自动重复（见 fwdKey） */
         if (S.okSwallow) { if (k === 13) { e.preventDefault(); return; } S.okSwallow = false; }
+        if (S.pin) { pinKey(k); e.preventDefault(); return; }
         if (S.fwd) { fwdKey(k); e.preventDefault(); return; }
         if (S.screen === "password") { return; }
         if (S.screen === "weblogin") { webLoginKey(k); return; }
@@ -2667,6 +2867,7 @@
     document.addEventListener("visibilitychange", function () {
         if (document.hidden) {
             if (S.screen === "player") { saveProgress(); video.pause(); }
+            relock("应用退到后台");      // 放出来的藏起来的群、输过的 PIN 都收回去（issue #14）
             if (music.current() && !music.paused()) { music.toggle(); }      // 切到别的应用：歌也停（电视的声音归那个应用了）
             return;
         }
