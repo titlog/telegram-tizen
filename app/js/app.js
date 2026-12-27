@@ -200,6 +200,8 @@
             setTimeout(function () { location.reload(); }, 2000);
             return true;
         });
+        /* 开着的来源跟着 Telegram 变（issue #15，见 onLive） */
+        if (TG.onChange) { TG.onChange(onLive); }
         /* 上次的来源直接开；第一次用就等探测到第一个有视频的。上次是收藏夹的，名字按现在的界面语言写（换语言会重新加载，存着的是换之前的） */
         var last = Store.lastSource();
         if (last && last.id === "me") { last = null; }
@@ -268,6 +270,12 @@
         }
         listMs = Math.round(performance.now() - tList);
         S.allSources = list;
+        /* 开着的来源最后一条消息变了、推送却没说（大频道 Telegram 不一定推、连接作废过）：取一次第一页（onLive 那一段） */
+        var curTop = live.src && list.filter(function (s) { return String(s.id) === live.src; })[0];
+        if (curTop && curTop.top) {
+            if (live.top && curTop.top !== live.top) { liveWant("来源栏刷新时看到最后一条消息变了"); }
+            live.top = curTop.top;
+        }
         var before = S.sources.map(function (s) { return s.id; }).join(",");
         function refresh() {
             /* 光标留在原来那个来源上（列表变了下标会变） */
@@ -477,6 +485,7 @@
         if (src.kind !== "search" && src.kind !== "history") { Store.setLastSource(S.src); }      // 开机不重新搜一遍、不进播放记录，进上次的群
         var g = ++S.gen;
         S.items = []; S.next = undefined; S.total = 0; S.focus = 0; S.gridOff = 0; S.loading = true;
+        liveReset(src);
         $("src-title").textContent = src.title;
         $("src-sub").textContent = T("加载中…");
         renderGrid();
@@ -574,6 +583,94 @@
     function withDur(items) {
         items.forEach(function (it) { if (it.asFile && !it.duration) { it.duration = Store.dur(it.fileKey); } });
         return items;
+    }
+
+    /* ---------- 开着的来源跟着 Telegram 变（issue #15，2026-12-27） ----------
+     * 以前网格只在打开来源、从别的应用切回来时取：开着电视、手机上往这个群里转了片子或者删了，电视上不变，要换一个来源再换回来。
+     * 现在 tg.js 听 Telegram 推过来的（TG.onChange）：
+     *   新来的：等 1.5 秒（一次转好几部是一串推送），取第一页，网格里没有的按时间插进去，光标留在原来那部上，说一声「新来了 N 个」；
+     *     同一个来源 8 秒最多取一次。
+     *   删掉的：直接从网格拿掉，不用去取。
+     *   缺了一段（重连之后、Telegram 说这个频道积了太多）：照新来的那样取一次第一页。
+     * 不在主页（在放片子、开着设置、转发列表…）的时候先记着，回到主页再做：放片子时动网格，退出播放、下一集找的都是网格。
+     * 推送没到的补法：从别的应用切回来整个重开（已有）；来源栏每一圈（打开来源栏、每 5 分钟）看到这个会话最后一条消息变了，也取一次。
+     * 搜索结果、播放记录、网页列表不跟（不是一个会话）。 */
+    var live = { src: null, why: "", at: 0, last: 0, del: [], busy: false, top: 0 };
+    function liveReset(src) {
+        live.src = src && src.kind !== "search" && src.kind !== "history" && src.kind !== "web" ? String(src.id) : null;
+        live.why = ""; live.del = [];
+        var a = (S.allSources || []).filter(function (x) { return String(x.id) === live.src; })[0];
+        live.top = a ? a.top : 0;
+    }
+    function liveWant(why) {
+        if (!live.why) { live.why = why; }
+        live.at = Date.now();
+    }
+    function onLive(ev) {
+        if (!live.src) { return; }
+        if (ev.kind === "del") {
+            /* 推过来没说会话的是私聊、小群、收藏夹的编号（整个账号里不重复）；频道的编号自成一套，对不上 */
+            if (ev.chat === null ? +live.src <= -1000000000000 : String(ev.chat) !== live.src) { return; }
+            live.del = live.del.concat(ev.ids);
+            liveTick();
+            return;
+        }
+        if (ev.chat === null ? ev.kind !== "gap" : String(ev.chat) !== live.src) { return; }
+        liveWant(ev.kind === "gap" ? "推送缺了一段" : "推送说新来了");
+    }
+    function liveIdle() { return S.screen === "home" && !S.fwd && !S.loading && !!S.src && String(S.src.id) === live.src; }
+    function liveTick() {
+        if (!live.src || !liveIdle()) { return; }
+        if (live.del.length) { liveDrop(); }
+        var now = Date.now();
+        if (live.why && !live.busy && now - live.at >= 1500 && now - live.last >= 8000) { liveFetch(); }
+    }
+    setInterval(liveTick, 1000);
+    function liveDrop() {
+        var set = {}, cur = S.items[S.focus], n0 = S.items.length;
+        live.del.forEach(function (id) { set[id] = true; });
+        live.del = [];
+        S.items = S.items.filter(function (it) { return !(it.msg && set[it.msg.id]); });
+        var gone = n0 - S.items.length;
+        if (!gone) { return; }
+        S.total = Math.max(S.items.length, S.total - gone);
+        var i = cur ? S.items.indexOf(cur) : -1;
+        if (i >= 0) { S.focus = i; }
+        R("来源「" + Diag.priv(S.src.title) + "」里删了 " + gone + " 个（Telegram 推过来的），从网格拿掉");
+        renderGrid();
+    }
+    async function liveFetch() {
+        var src = S.src, g = S.gen, why = live.why, t0 = performance.now(), page, links;
+        live.why = ""; live.busy = true; live.last = Date.now();
+        try {
+            var lp = TG.links(src.id, 40).catch(function () { return null; });
+            page = await TG.videos(src.id, undefined, 40);
+            links = await lp;
+        } catch (e) {
+            live.busy = false;
+            if (g === S.gen) { R("来源「" + Diag.priv(src.title) + "」跟着取新的出错（" + why + "）" + errStr(e)); }
+            return;
+        }
+        live.busy = false;
+        if (g !== S.gen) { return; }
+        var ms = Math.round(performance.now() - t0), web = (links || []).filter(function (l) { return l.kind === "web"; });
+        if (links) { syncWebSources(src, links.filter(function (l) { return l.kind === "weblist"; })); }
+        var have = {}, add = [], was = S.items.length, cur = S.items[S.focus];
+        S.items.forEach(function (it) { have[it.key] = true; });
+        withDur(page.items).concat(web).forEach(function (it) { if (!have[it.key]) { have[it.key] = true; add.push(it); } });
+        if (!add.length) { R("来源「" + Diag.priv(src.title) + "」跟着取了一次，没有新的（" + why + "，" + ms + "ms）"); return; }
+        /* 按时间插：新来的几乎都排最前；缺口补回来的老片子落在它自己的位置 */
+        add.forEach(function (it) {
+            var i = 0;
+            while (i < S.items.length && S.items[i].date >= it.date) { i++; }
+            S.items.splice(i, 0, it);
+        });
+        if (!was) { S.next = page.next; }
+        S.total = links ? page.total + web.length : S.total + add.length;
+        if (cur) { S.focus = S.items.indexOf(cur); }
+        R("来源「" + Diag.priv(src.title) + "」新来了 " + add.length + " 个（" + why + "，取第一页 " + ms + "ms）");
+        renderGrid();
+        if (S.screen === "home") { toast(T("这里新来了 {0} 个", add.length)); }
     }
 
     /* ---------- 播放记录 ---------- */
@@ -2892,7 +2989,12 @@
                      fit: function () { return { fit: S.fit, how: S.zoomHow, style: video.style.cssText, vw: video.videoWidth, vh: video.videoHeight }; },
                      fitTo: function (f, how) { S.fit = f; S.zoomHow = how || "box"; applyFit(); },        // 不存，只给 --fit 换着看
                      fitReset: function () { S.fit = Store.fit(); S.zoomHow = "box"; applyFit(); },
-                     openShow: openShow, showRows: function () { return S.showPick ? S.showPick.rows.length : -1; } };
+                     openShow: openShow, showRows: function () { return S.showPick ? S.showPick.rows.length : -1; },
+                     /* --live：开一个来源、看网格 */
+                     openSrc: function (src) { S.zone = "grid"; return openSource(src); }, src: function () { return S.src; },
+                     items: function () { return S.items.map(function (it) { return it.key; }); }, focus: function () { return S.focus; },
+                     toast: function () { return $("toast").textContent; }, sources: function () { return S.allSources || []; },
+                     live: function () { return { src: live.src, why: live.why, del: live.del.length, busy: live.busy, idle: liveIdle(), screen: S.screen, loading: !!S.loading, fwd: !!S.fwd }; } };
 
     /* 出了事：这次开机的更新检查别等那一分钟（update.js 的 soon）。修好它的那版要先到得了打开就出事、马上退出的电视 */
     function hurryUpdate(why) { try { Update.soon(why); } catch (e) {} }

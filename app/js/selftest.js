@@ -13,10 +13,12 @@
  * --fit：画面（issue #14）—— 21:9 和 4:3 的测试片（test/media/ui/wide.mp4、four3.mp4，先开 RATE=0 LAT=0 node test/serve.mjs）
  * 每种画面停 8 秒、上方写着是哪种、该看到什么：硬件视频层认不认改了的框 / object-fit / transform，日志看不出，要人在电视前看。
  * 顺带打开「来源栏显示哪些」数一下行数（不改什么）。
+ * --live：开着的来源跟着 Telegram 变（issue #15，见 liveRun）—— 真账号上：推送接上了没有、收到几条；收藏夹开着，往里定时转一部
+ * 视频（30 秒后才发出去：发出去那一下是 Telegram 推过来的，不是这台电视自己请求的回答），看网格自己多出来；再删掉它。
  * 派发和遥控器一样的 keydown。最后一行 SELFTEST: 结束，全部通过 / N 步失败。⚠️ 测完马上 zsh tools/deploy.sh 装回正常构建。 */
 (function () {
     "use strict";
-    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate", "forward", "fit"].indexOf(SELFTEST) < 0) { return; }
+    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate", "forward", "fit", "live"].indexOf(SELFTEST) < 0) { return; }
 
     var fails = 0, steps = 0;
     function R(s) { Log.report("SELFTEST", s); }
@@ -982,6 +984,63 @@
         }
     }
 
+    /* 开着的来源跟着 Telegram 变（issue #15）：见文件头的 --live。电视自己转发、删除，Telegram 只在请求的回答里说，不再推给这个会话 ——
+     * 所以转发定在 30 秒后：到点时 Telegram 把它发进收藏夹，推给所有会话，这台电视收到的就和手机上转过来一样。 */
+    async function liveRun() {
+        var A = window.__app, made = null, sched = null, back = null, self = null;
+        R("开始");
+        try {
+            var home = await until(function () { return A.screen() === "home" && A.item() ? true : null; }, 90000);
+            check("到主页、网格上有东西", !!home, "现在是 " + A.screen());
+            back = A.src();
+            var p0 = TG.pushes();
+            check("推送接上了（onServerUpdate）", p0.attached, JSON.stringify(p0));
+            /* 网格上找一部能转的视频 */
+            var it = A.item();
+            for (var i = 0; i < 12 && !(it && it.msg && it.kind !== "web" && it.kind !== "music" && !TG.protectedMsg(it)); i++) { tap(39); await wait(300); it = A.item(); }
+            if (!(it && it.msg && it.kind !== "web" && it.kind !== "music" && !TG.protectedMsg(it))) { check("网格上找到能转的视频", false, "前 12 个里没有"); return; }
+            var srcs = await TG.sources(40);
+            self = srcs.filter(function (s) { return s.kind === "self"; })[0];
+            if (!self) { check("会话列表里有收藏夹", false, srcs.length + " 个里没有"); return; }
+            await A.openSrc(self);
+            var keys0 = A.items(), f0 = keys0[A.focus()];
+            check("开着收藏夹", A.src() && String(A.src().id) === String(self.id), keys0.length + " 个，光标在第 " + (A.focus() + 1) + " 个");
+            var t0 = Date.now(), at = new Date(Date.now() + 30000);
+            var r = await TG.client().forwardMessagesById({ fromChatId: it.msg.chat.id, messages: [it.msg.id], toChatId: "me", schedule: at });
+            sched = r && r[0];
+            check("定时转进收藏夹（30 秒后发出）", !!sched, sched ? "定时消息编号 " + sched.id : "没有回答");
+            var n0 = TG.pushes().n;
+            var got = await until(function () { var k = A.items(); return k.length > keys0.length && keys0.indexOf(k[0]) < 0 ? k[0] : null; }, 180000);
+            var p1 = TG.pushes();
+            if (got) { made = +got.split(":")[1]; sched = null; }
+            /* 收藏夹原来是空的就没有「原来那部」 */
+            check("到点后网格自己多出来，排第一" + (f0 ? "，光标还在原来那部" : ""), !!got && (!f0 || A.items()[A.focus()] === f0),
+                  got ? "转发后 " + Math.round((Date.now() - t0) / 1000) + " 秒，新的编号 " + made + "，这期间推送 " + (p1.n - n0) + " 条" + "，提示「" + A.toast() + "」" :
+                        "3 分钟没出来；这期间推送 " + (p1.n - n0) + " 条，" + JSON.stringify(p1.types));
+            if (made) {
+                await TG.client().deleteMessagesById("me", [made]);
+                /* 自己删的 Telegram 多半不推给自己：等 5 秒看推不推，不推就照它推过来的样子喂一条 */
+                var gone = await until(function () { return A.items().indexOf(self.id + ":" + made) < 0 ? true : null; }, 5000);
+                var how = gone ? "Telegram 推过来的" : "没推，喂了一条 updateDeleteMessages";
+                if (!gone) {
+                    TG.feed({ _: "updateShort", update: { _: "updateDeleteMessages", messages: [made], pts: 0, ptsCount: 1 }, date: 0 });
+                    gone = await until(function () { return A.items().indexOf(self.id + ":" + made) < 0 ? true : null; }, 4000);
+                }
+                var keys2 = A.items();
+                check("删掉之后网格里拿掉，回到原来的样子", !!gone && keys2.join() === keys0.join(), how + "，现在 " + keys2.length + " 个");
+                made = null;
+            }
+            var p2 = TG.pushes();
+            R("推送：这次一共 " + p2.n + " 条，" + JSON.stringify(p2.types));
+        } catch (e) { check("没出异常", false, e && (e.message || e)); }
+        finally {
+            if (sched) { try { await TG.client().deleteScheduledMessages("me", [sched.id]); R("定时的那条没发出来，删了"); } catch (e) { R("⚠️ 定时的那条（编号 " + sched.id + "）没删掉：" + (e && e.message)); } }
+            if (made) { try { await TG.client().deleteMessagesById("me", [made]); R("出了异常，收藏夹里那条删了"); } catch (e) { R("⚠️ 收藏夹里那条（编号 " + made + "）没删掉：" + (e && e.message)); } }
+            if (back && self && String(back.id) !== String(self.id)) { try { await A.openSrc(back); } catch (e) {} }
+            R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
+        }
+    }
+
     /* 画面（issue #14）：见文件头的 --fit。每一步记下 <video> 的框（getBoundingClientRect）和 style，屏幕上方一条半透明的字说该看到什么
      * （不完全不透明：盖住视频的层完全不透明时新框送不出去，douyin 那边的教训） */
     async function fitRun() {
@@ -1055,5 +1114,5 @@
         R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
     }
 
-    setTimeout(SELFTEST === "fit" ? fitRun : SELFTEST === "forward" ? forwardRun : SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
+    setTimeout(SELFTEST === "live" ? liveRun : SELFTEST === "fit" ? fitRun : SELFTEST === "forward" ? forwardRun : SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
 })();

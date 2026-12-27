@@ -57,6 +57,7 @@ test/recover-dc.mjs  下载停了的第 2 步：文件在主 DC 上不调 recrea
 test/other-dc.mjs  会话没了的 401 只是别的 DC 上的授权：主连接答得上就删别的 DC 的授权、再试，不重新加载（tg.js 的 onlyOtherDc）
 test/head-kick.mjs  读头的请求踢得动（player.js 的 readRange：从拿到的地方接着要、dead 就抛；deploy / release 卡着）
 test/start-gap.mjs  开头空档跳到哪（player.js 的 startGap，含前面不到半秒的碎段）、开头几个 0（zeroRun）（deploy / release 卡着）
+test/push.mjs     Telegram 推过来的原始更新怎么认（tg.js 的 pushed：哪个会话、哪几条、进不进网格；真的 tg.js 放进 vm）
 test/apikey.mjs   API ID 从哪来、填写页：没带 / 带的被拒 / 打乱过的 / 能用，键盘真敲进输入框（假 Telegram 层，截图 logs/api-*.png）
 test/run.mjs      播放引擎桌面测试（Playwright + test/serve.mjs 限速模拟电视；造出来的情况见 test/player.html 头：断流、暂停、读头断流、冻住、坏数据；PAGE= 换测试页）
 test/chrome.mjs   桌面测试用哪个 Chrome：CHROME= → 缓存里装全了的 Chrome for Testing → 系统的 Chrome（没装完的那份会 SIGABRT）
@@ -89,6 +90,7 @@ node test/head-kick.mjs                          # 改 player.js 的 readRange �
 node test/start-gap.mjs                          # 改 player.js 的开头空档（startGap）、开头全是 0（zeroRun）之后（deploy / release 卡着）
 node test/stream-cancel.mjs                      # 改 tg.js 的下载取消（cut / hold / nextOr，含「不反复 race 同一个 promise」）、onBroken（含主 DC 下载卡死的 soft）之后（deploy / release 卡着）
 node test/deque.mjs                              # mtcute 的请求队列改之前 / 之后对拍（build/fix-deps.mjs；deploy / release 卡着，bundle.sh 查包）
+node test/push.mjs                               # 改 tg.js 的 pushed / gridMsg（推送怎么认）之后
 node test/apikey.mjs                             # 改 apikey.js、填写页、登录出错的处理之后（UILANG=en 英文）
 zsh tools/deploy.sh --diag                       # 诊断日志在电视上走一遍（7 步，1 分钟）；先开 PORT=8096 node ../bilibili-tizen/tools/diag-local.mjs
 zsh tools/deploy.sh --loginexpiry                # 扫码页上后台线程的连接作废，看是不是重连、换码（3 步，2 分钟；会添加一个账号再取消）
@@ -100,6 +102,7 @@ zsh tools/deploy.sh --samples                    # README「拿什么试」那�
                                                  # 往后跳两次不算卡顿、放着的时候冻过之后解码出错原样重开、2 倍时页面冻住改回 1 倍、画面停住（数据都在）换新的播放器重开，
                                                  # 12-22 加的：开头全是 0 的文件说清楚坏了（60 步，约 9 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --fit                        # 画面（issue #14）：21:9 / 4:3 测试片各换五种画面、每种 10 秒，按遥控器确认才开始，要人在电视前看；顺带打开「来源栏显示哪些」；先开 RATE=0 LAT=0 node test/serve.mjs
+zsh tools/deploy.sh --live                       # 开着的来源跟着 Telegram 变（issue #15）：收藏夹里定时 30 秒转进一部，到点 Telegram 推过来、网格自己多出来，再删掉（6 步，1–3 分钟）
 zsh tools/deploy.sh --forward                    # 转发在真账号上走一遍：红键列表、返回取消、转进收藏夹、收藏夹在来源里、再删掉、放片子时按（10 步，1 分钟）
 zsh tools/deploy.sh --legacy                     # 在这台（有 BigInt 的）电视上强制用老电视那份 mtcute：正常那份、老那份各放同一部片子对照
 zsh tools/deploy.sh --music                      # 音乐在电视上走一遍：MP3 → FLAC（软件解）→ M4A，换歌、快进、返回接着放，<audio> 不收的 WAV / .wav 文件 / MP3 / M4A 改用 Web Audio（16 步）；先开 RATE=0 LAT=0 node test/serve.mjs
@@ -107,9 +110,9 @@ TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下�
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1 / &flood=N）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / ?freezefatal= / ?prepause=1 / ?seekjank=（配 LAT=1500）/ ?nostart=1 / n_nomoov.mp4 / p_gap1s.mp4 / o_opus441.mp4 / z_zerohead.mkv，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / show / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone / pin 只在单跑时走（会改账号），UILANG=en 英文界面）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / show / live / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone / pin 只在单跑时走（会改账号），UILANG=en 英文界面）
 ```
-**自测构建（--diag / --loginexpiry / --samples / --music / --forward / --fit / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
+**自测构建（--diag / --loginexpiry / --samples / --music / --forward / --fit / --live / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
 ## 改代码之前要知道的
 
@@ -162,7 +165,10 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   **红键 / Extra（四色点那颗）转发**（网格、播放器、放歌时，菜单最后一行也是；列收藏夹和能发的群 / 频道，私聊不列；按确认之后吞掉确认键直到松开，issue #8）。
   **CSS 滤镜在电视上很贵**，模糊用小图拉伸。**设置第一项「来源栏显示哪些」**（issue #14，每个账号一份）：去掉勾的不在来源栏、搜索结果、
   播放记录、转发列表里，「以后新出现的：不显示」= 只显示打了勾的；**往来源栏放东西走 `setRail`，列片子的地方过 `itemShown`**。
-  1.4.1 可选 PIN 码：**来源栏里平时不留痕迹**（用户：此地无银三百两），这一页第一行临时放出来，退到后台 / 退出 / 「锁上」收回去（`relock`）。→ [docs/界面.md](docs/界面.md)
+  1.4.1 可选 PIN 码：**来源栏里平时不留痕迹**（用户：此地无银三百两），这一页第一行临时放出来，退到后台 / 退出 / 「锁上」收回去（`relock`）。
+  **开着的来源跟着 Telegram 变**（issue #15）：Telegram 本来就把新消息、删消息推给这个会话（mtcute 连上时叫过 `updates.getState`），
+  tg.js 听 `onServerUpdate`（`pushed`，**不开 mtcute 的更新循环、不换壳**），app.js 新来的取第一页插进去、删掉的直接拿掉，不在主页时等回来再做（`onLive`）；
+  推送没到的靠来源栏那一圈看最后一条消息变没变。电视自己转发、删除不推给自己（自测用定时转发）。→ [docs/界面.md](docs/界面.md)
 - **界面文字**：写中文、套 `T()`（app.js）/ `tx()`（别的文件），英文在 i18n.js，**西语、葡语在 lang-es.js / lang-pt.js，加一句三张表都加**；
   `test/i18n.mjs` 卡着。**界面语言没手动选过就跟系统语言、什么都不存**
   （1.2.9 以前外国新用户第二次打开会变中文；被那样存成 zh 的一次性改回 en，`tg.lang.fix1`）。菜单里选的另记 `tg.lang.menu`：**装的安装包比 1.2.9 老、
@@ -189,7 +195,9 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   （「电视的播放管线卡住了，换一个新的…」之后有没有「重开 到画面」、有没有「上次放片子时画面停住了」的上传）；issue #10 那两台（7YCY-SWRE、BGX6-Z9WY）1.3.4 之后
   状态行「内存剩」稳不稳、还有没有「上次在前台的时候没了」（别的老电视 12-22 看到稳了：BBGG Tizen 8 一条 750MB、HXXC / J9G7 Tizen 6.0 的「JS 堆」不涨）；
   「数据都到了、播放器没开始放」拔电源重启电视好不好（12-22 BBGG 换片、重开应用都不行）；画面「放大铺满」（框比屏幕大）在电视上看着对不对
-  （`--fit` 12-27 没人看：框的数值对、一直在放，画面没人看过；要人在电视前跑一次 `--fit`）。看到这些的日志再划掉。
+  （`--fit` 12-27 没人看：框的数值对、一直在放，画面没人看过；要人在电视前跑一次 `--fit`）；手机上删了片子，电视上收不收得到删除的推送
+  （`--live` 只能喂假的：自己删的不推给自己；日志「里删了 N 个（Telegram 推过来的）」）；大频道里别人发的新片子推不推（「新来了 N 个（推送说新来了」
+  还是「（来源栏刷新时看到最后一条消息变了」）。看到这些的日志再划掉。
   12-20 划掉的：「字节又来了」（重建非主 DC 之后 4–14 秒回来过六次，也有重建了还不回来的）；暂停久了再放不走（1.2.21 以后没再出现，待机一夜接着放也走了）；换音轨重开停在原处。
 
 ## 专题（docs/）

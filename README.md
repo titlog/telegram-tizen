@@ -50,7 +50,8 @@ your phone down once the message is sent.
   responsive while data arrives. The session is kept when you reinstall the app. Two-step verification passwords are
   supported.
 - **Source list**: only the chats that contain videos, Saved Messages included. The app opens on the chat you used
-  last and remembers how far you got in every video.
+  last and remembers how far you got in every video. The open chat follows Telegram: a video you forward into it from
+  your phone shows up first in the grid within a few seconds, and one deleted on the phone disappears.
 - **Hand-written MP4, MKV and MPEG-TS parsers feeding Media Source Extensions.** Measured on the TV: a 2.6 GB, 3 h 39 min
   film shows its first frame in 5.8 s, and a jump to a part that is not downloaded yet plays in 0.6 s. Files whose
   audio and video are stored far apart (some 4K releases) are read along two paths so resuming does not have to

@@ -28,6 +28,7 @@ var TG = (function () {
         var r = await TGLib.create(api.id, api.hash, undefined, storage);
         client = r.client;
         hookLog(client);
+        watch(client);
         remake = r.reconnect || null;
         mode = r.mode;
         try {
@@ -37,6 +38,7 @@ var TG = (function () {
             mode = "direct（后台线程：" + e.message + "）";
             client = (await TGLib.create(api.id, api.hash, "direct", storage)).client;
             hookLog(client);
+            watch(client);
             remake = null;     // 主线程直连没有后台线程，也就没有「连接作废」
             await client.connect();
         }
@@ -75,6 +77,7 @@ var TG = (function () {
             reconnecting = (async function () {
                 client = remake();
                 hookLog(client);
+                watch(client);
                 await client.connect();
                 reconnects++;
                 Log.report("tg", "后台线程的连接作废了，重连 " + Math.round(performance.now() - t0) + "ms（第 " + reconnects + " 次）");
@@ -447,6 +450,90 @@ var TG = (function () {
         var r = await again(function () { return client.forwardMessagesById({ fromChatId: item.msg.chat.id, messages: [item.msg.id], toChatId: to }); });
         return r && r[0] || null;
     }
+    /* ---------- Telegram 推过来的：来源里新来了片子、删了消息（issue #15，2026-12-27） ----------
+     * 主连接连上时 mtcute 叫一次 updates.getState（core/network/session-connection.js 的 onConnectionUsable），从那以后 Telegram
+     * 把这个账号的新消息、删消息推给这个会话；后台线程原样转到主线程（TelegramWorkerPort 的 onServerUpdate，「server_update」）——
+     * 1.4.1 以前一直在收，没人听。不开 mtcute 的更新循环（startUpdatesLoop：要记 pts、有缺口去补，请求多、会话库写得勤），
+     * 只看这一条说的是哪个会话、哪几条消息：新来的只认网格里会出现的（视频、当文件发的视频、歌、认得的网页链接），群里聊天、
+     * 贴纸、图片不算；删掉的照原样交出去。app.js 再决定取不取（TG.onChange）。
+     * 推送不保证都到：后台挂久了连接作废、Telegram 对大频道不一定推 —— app.js 那边另有补的办法。 */
+    var ZERO_CHANNEL = -1000000000000, changeFn = null, pushes = { attached: false, n: 0, firstAt: 0, types: {} }, t0Push = Date.now();
+    function watch(c) {
+        try {
+            if (!c || c.__tgWatched || !c.onServerUpdate || typeof c.onServerUpdate.add !== "function") { return; }
+            c.__tgWatched = true;
+            pushes.attached = true;
+            c.onServerUpdate.add(function (u) { try { pushed(u); } catch (e) {} });
+        } catch (e) {}
+    }
+    /* mtcute 的「带标记的编号」：私聊 = 对方编号，小群 = -编号，超级群 / 频道 = -100…（core/utils/peer-utils 的 getMarkedPeerId） */
+    function peerOf(p) {
+        if (!p) { return null; }
+        if (p._ === "peerUser") { return p.userId; }
+        if (p._ === "peerChat") { return -p.chatId; }
+        if (p._ === "peerChannel") { return ZERO_CHANNEL - p.channelId; }
+        return null;
+    }
+    function tell(ev) { if (changeFn) { try { changeFn(ev); } catch (e) {} } }
+    function pushed(u) {
+        if (!u) { return; }
+        pushes.n++;
+        pushes.types[u._] = (pushes.types[u._] || 0) + 1;
+        if (!pushes.firstAt) {
+            pushes.firstAt = Date.now();
+            Log.report("tg", "收到第一条 Telegram 推送（" + u._ + "，监听接上 " + Math.round((pushes.firstAt - t0Push) / 1000) + " 秒后）");
+        }
+        switch (u._) {
+            case "updates": case "updatesCombined": (u.updates || []).forEach(one); break;
+            case "updateShort": one(u.update); break;
+            /* 私聊、小群里只有字的消息（没有媒体）：只可能是网页链接 */
+            case "updateShortMessage": if (linkMsg(u)) { tell({ kind: "new", chat: u.userId, ids: [u.id] }); } break;
+            case "updateShortChatMessage": if (linkMsg(u)) { tell({ kind: "new", chat: -u.chatId, ids: [u.id] }); } break;
+            /* 缺了一段（重连之后、新会话）：不知道是哪个会话 */
+            case "updatesTooLong": tell({ kind: "gap", chat: null, ids: [] }); break;
+        }
+    }
+    function one(x) {
+        if (!x) { return; }
+        switch (x._) {
+            case "updateNewMessage": case "updateNewChannelMessage":
+                if (x.message && x.message._ === "message" && gridMsg(x.message)) { tell({ kind: "new", chat: peerOf(x.message.peerId), ids: [x.message.id] }); }
+                break;
+            /* 私聊、小群、收藏夹的消息编号整个账号里不重复，推过来时不说是哪个会话 */
+            case "updateDeleteMessages": tell({ kind: "del", chat: null, ids: x.messages || [] }); break;
+            case "updateDeleteChannelMessages": tell({ kind: "del", chat: ZERO_CHANNEL - x.channelId, ids: x.messages || [] }); break;
+            case "updateChannelTooLong": tell({ kind: "gap", chat: ZERO_CHANNEL - x.channelId, ids: [] }); break;
+        }
+    }
+    /* 原始消息（TL）会不会进网格：和 isVideoMsg / isVideoDoc / isMusic / links 同一套，只是对着没解析的字段 */
+    function gridMsg(m) {
+        var md = m.media;
+        if (md && md._ === "messageMediaDocument") {
+            var d = md.document, vid = null, aud = null, skip = false, fn = "";
+            if (!d || d._ !== "document") { return false; }
+            (d.attributes || []).forEach(function (a) {
+                if (a._ === "documentAttributeVideo") { vid = a; }
+                else if (a._ === "documentAttributeAudio") { aud = a; }
+                else if (a._ === "documentAttributeAnimated" || a._ === "documentAttributeSticker") { skip = true; }
+                else if (a._ === "documentAttributeFilename") { fn = a.fileName || ""; }
+            });
+            if (skip) { return false; }
+            if (vid) { return !vid.roundMessage; }
+            if (aud) { return !aud.voice; }
+            return VIDEO_EXT.test(fn) || VIDEO_MIME.test(d.mimeType || "");
+        }
+        if (md && md._ !== "messageMediaWebPage") { return false; }      // 图片、投票…：带链接也不进网格（links 也不要）
+        return linkMsg(m);
+    }
+    function linkMsg(m) {
+        var urls = [];
+        (m.entities || []).forEach(function (e) { if (e._ === "messageEntityTextUrl" && e.url) { urls.push(e.url); } });
+        String(m.message || "").replace(/https?:\/\/[^\s<>"'）)]+/g, function (u) { urls.push(u); return u; });
+        var w = m.media && m.media._ === "messageMediaWebPage" && m.media.webpage;
+        if (w && w.url) { urls.push(w.url); }
+        return urls.some(function (u) { try { return Web.playable(u) || Web.listable(u); } catch (e) { return false; } });
+    }
+
     /* Telegram 拒了转发：说给人听的原因；不认得的回空（app.js 照原样写、当出事传） */
     function forwardWhy(e) {
         var s = String(e && e.message), m;
@@ -912,6 +999,11 @@ var TG = (function () {
         /* 连接作废之后由 app.js 叫：重连（后台线程模式才有），之后再发的请求走新连接 */
         recover: function () { return remake ? reconnect() : Promise.resolve(); },
         onSignedOut: function (fn) { onSignedOut = fn; },
+        /* 来源里新来了、删了（Telegram 推过来的，见 pushed）：app.js 挂上，{kind: new / del / gap, chat: 会话编号或 null, ids} */
+        onChange: function (fn) { changeFn = fn; },
+        pushes: function () { return { attached: pushes.attached, n: pushes.n, firstAt: pushes.firstAt, types: Object.assign({}, pushes.types) }; },
+        /* 给自测（--live）：把一条原始的推送当成 Telegram 推过来的 */
+        feed: function (u) { pushed(u); },
         /* 给自测（js/selftest.js --loginexpiry）扣消息用 */
         client: function () { return client; }
     };

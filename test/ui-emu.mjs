@@ -105,6 +105,7 @@ const stub = `
 var TG = (function () {
   var ITEMS = ${JSON.stringify(items)};
   ITEMS.forEach(function (it) { it.date = new Date(it.date); });
+  window.__stubItems = ITEMS;
   var LINKS = ${JSON.stringify(links)}, IA = ${JSON.stringify(iaUrl)};
   var EXTRA = ${JSON.stringify(extra)};
   EXTRA.forEach(function (it) { it.date = new Date(it.date); });
@@ -169,9 +170,15 @@ var TG = (function () {
       return [{ id: "me", title: "Test", kind: "group" }, { id: 1, title: "视频分享群", kind: "group" }, { id: 4, title: "BotFather", kind: "user" },
       { id: 2, title: "一个名字特别长的频道名字特别长的频道", kind: "channel" }, { id: 3, title: "空的群", kind: "group" }, { id: 6, title: "音乐频道", kind: "channel" },
       { id: 7, title: "退出了的频道", kind: "channel" }].map(function (s) { s.top = tops[s.id] || 1; return s; }); },
-    videos: async function (src) { await new Promise(function (r) { setTimeout(r, 300); });
+    /* 开着的来源跟着变（ONLY=live，issue #15）：测试从页面里叫 window.__live({kind, chat, ids})，当成 Telegram 推过来的；
+     * window.__liveNew 里的排在「Test」最前面（手机上刚转来的），window.__liveGone 里的不再给（删掉了）；window.__vids 数取过几次 */
+    onChange: function (fn) { window.__live = fn; },
+    videos: async function (src) { window.__vids = (window.__vids || 0) + 1; await new Promise(function (r) { setTimeout(r, 300); });
       if (src === 7) { throw new Error("Telegram API error 400: CHANNEL_PRIVATE"); }
-      var list = src === 3 ? [] : src === 6 ? MUSIC : src === 1 ? ITEMS.slice(0, 3) : ITEMS; return { items: list, next: undefined, total: list.length }; },
+      var list = src === 3 ? [] : src === 6 ? MUSIC : src === 1 ? ITEMS.slice(0, 3) : ITEMS;
+      if (src === "me" && window.__liveNew) { list = window.__liveNew.concat(list); }
+      if (window.__liveGone) { list = list.filter(function (it) { return !window.__liveGone[it.key]; }); }
+      return { items: list, next: undefined, total: list.length }; },
     links: async function (src) { if (src === 3 || src === 1 || src === 6) { return []; }
       if (!IA) { return LINKS; }
       await Web.learn([IA], 10000);
@@ -868,6 +875,112 @@ if (!process.env.ONLY || process.env.ONLY === 'fit') {
   const r = await ring();
   ok(/画面 原样 → 放大铺满（片子 1920x816）/.test(r) && /画面 放大铺满 → 拉伸/.test(r), '日志有换画面那几行：' + r.split('\n').filter(l => /画面 /.test(l)).map(l => l.replace(/^.* app: /, '')).join(' / '));
   await key(10009); await sleep(800);
+}
+
+/* ---------- 开着的来源跟着变（ONLY=live；issue #15）：Telegram 推过来「新来了」→ 取一次第一页、插在最前、光标留在原来那部、说一声；
+ * 一串推送只取一次；别的会话的不理；删掉的直接拿掉（光标那部删了落到下一部）；放片子时来的等退出播放再取；缺了一段也取；
+ * 搜索结果不跟；推送没来、来源栏刷新时看到最后一条消息变了也取 ---------- */
+if (!process.env.ONLY || process.env.ONLY === 'live') {
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const A = (fn, ...a) => page.evaluate(([f, a]) => window.__app[f](...a), [fn, a]);
+  const vids = () => page.evaluate(() => window.__vids || 0);
+  /* 删掉的：假的 videos() 也不再给（真的 Telegram 删了就搜不到） */
+  const push = (ev) => page.evaluate((e) => { if (e.kind === 'del') { const all = window.__stubItems.concat(window.__liveNew || []);
+    all.forEach(x => { if (x.msg && e.ids.includes(x.msg.id)) window.__liveGone[x.key] = true; }); } window.__live(e); }, ev);
+  /* 手机上刚转来的一部：照 Test 里第 n 部的样子，换编号、时间是现在 */
+  const fresh = (key, id, n, title) => page.evaluate(([key, id, n, title]) => { const b = window.__stubItems[n];
+    const it = Object.assign({}, b, { key, fileKey: key, title, msg: { id, chat: { id: 'me' } }, date: new Date() });
+    window.__liveNew = [it].concat(window.__liveNew || []); }, [key, id, n, title]);
+  const until = async (f, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await f()) return true; await sleep(200); } return false; };
+  const toastNow = () => page.evaluate(() => document.getElementById('toast').style.display === 'block' ? document.getElementById('toast').textContent : '');
+  /* 回到「Test」，焦点挪到第 3 部 */
+  await page.evaluate(() => { window.__liveNew = []; window.__liveGone = {}; });
+  await key(37, 4); await key(38, 15);
+  for (let i = 0; i < 10 && !/^Test/.test(await txt('#rail-list .src.focus') || ''); i++) await key(40);
+  await key(13); await sleep(1500);
+  await key(39, 2); await sleep(200);
+  const items0 = await A('items'), k0 = items0[await A('focus')];
+  ok(items0.length > 3 && k0 === items0[2], '开着 Test，' + items0.length + ' 部，光标在第 3 部 ' + k0);
+  /* 1 推过来一部新的 */
+  let v0 = await vids();
+  await fresh('live1', 501, 0, '手机上刚转来的');
+  await push({ kind: 'new', chat: 'me', ids: [501] });
+  await sleep(800);
+  ok(await vids() === v0, '1.5 秒之内不取（等一串推送收齐）');
+  await until(async () => (await A('items'))[0] === 'live1', 4000);
+  const t1 = await toastNow();
+  let items1 = await A('items');
+  ok(await vids() === v0 + 1 && items1[0] === 'live1' && items1.length === items0.length + 1 && items1[await A('focus')] === k0 && /这里新来了 1 个|1 new here/.test(t1),
+     '新来的一部：取了一次，排第一，光标还在原来那部（' + items1[await A('focus')] + '），提示「' + t1 + '」');
+  await shot('68-live-new');
+  /* 2 一串推送（两部、三条推送）只取一次；8 秒之内不再取 */
+  v0 = await vids();
+  await fresh('live2', 502, 1, '一次转了两部 A'); await fresh('live3', 503, 2, '一次转了两部 B');
+  await push({ kind: 'new', chat: 'me', ids: [502] }); await sleep(300);
+  await push({ kind: 'new', chat: 'me', ids: [503] }); await sleep(300);
+  await push({ kind: 'new', chat: 'me', ids: [503] });
+  await sleep(4000);
+  ok(await vids() === v0, '离上次取不到 8 秒：先不取（' + (await vids() - v0) + ' 次）');
+  await sleep(5000);
+  items1 = await A('items');
+  ok(await vids() === v0 + 1 && items1.slice(0, 3).join() === 'live3,live2,live1', '一串推送只取了一次，两部都插在最前：' + items1.slice(0, 4).join(','));
+  /* 3 别的会话的推送不理 */
+  v0 = await vids();
+  await push({ kind: 'new', chat: 9, ids: [1] }); await push({ kind: 'del', chat: 9, ids: [501] });
+  await sleep(10000);
+  ok(await vids() === v0 && (await A('items'))[2] === 'live1', '别的会话的新来、删掉都不理');
+  /* 4 删掉：直接拿掉，不去取；光标那部删了，落到同一个位置的下一部 */
+  v0 = await vids();
+  await push({ kind: 'del', chat: null, ids: [501] });
+  await sleep(1200);
+  let items2 = await A('items');
+  ok(!items2.includes('live1') && items2.length === items1.length - 1 && items2[await A('focus')] === k0 && await vids() === v0, '删掉的一部拿掉了，没去取，光标还在原来那部');
+  const fi = await A('focus'), fk = items2[fi], nextK = items2[fi + 1], fid = await page.evaluate((k) => window.__stubItems.find(x => x.key === k).msg.id, fk);
+  await push({ kind: 'del', chat: null, ids: [fid] });
+  await sleep(1200);
+  items2 = await A('items');
+  ok(!items2.includes(fk) && items2[await A('focus')] === nextK && await A('focus') === fi, '光标那部删了：落到下一部 ' + nextK);
+  await shot('69-live-deleted');
+  /* 5 放片子的时候来的：不动网格，退出播放再取 */
+  await page.waitForTimeout(8500);
+  await key(37, 1); await sleep(200);
+  const playK = (await A('items'))[await A('focus')];
+  await key(13); await sleep(2500);
+  ok(await A('screen') === 'player', '开始放 ' + playK);
+  v0 = await vids();
+  await fresh('live4', 504, 3, '放片子时转来的');
+  await push({ kind: 'new', chat: 'me', ids: [504] });
+  await sleep(3500);
+  ok(await vids() === v0 && !(await A('items')).includes('live4'), '放片子的时候不取、网格不动');
+  await key(10009); await sleep(3000);
+  const items3 = await A('items');
+  ok(await A('screen') === 'home' && await vids() === v0 + 1 && items3[0] === 'live4' && items3.length === items2.length + 1 && items3[await A('focus')] === playK,
+     '退出播放之后取了，只多了这一部、排第一，光标在刚放的那部上：' + /新来了 \d+ 个（推送说新来了[^）]*）(?![\s\S]*新来了)/.exec(await ring())?.[0]);
+  /* 6 缺了一段：取一次，没有新的 */
+  await sleep(8500);
+  v0 = await vids();
+  await push({ kind: 'gap', chat: null, ids: [] });
+  await until(async () => /没有新的（推送缺了一段/.test(await ring()), 5000);
+  ok(await vids() === v0 + 1 && /跟着取了一次，没有新的（推送缺了一段/.test(await ring()), '缺了一段：取了一次，日志说没有新的');
+  /* 7 推送没来：来源栏刷新时看到 Test 最后一条消息变了，也取（来源栏 20 秒一次） */
+  await sleep(8500);
+  v0 = await vids();
+  await fresh('live5', 505, 4, '推送没到的');
+  await page.evaluate(() => localStorage.setItem('stub.tops', JSON.stringify({ me: 2 })));
+  await page.waitForTimeout(12000);
+  await key(37, 4); await sleep(4000); await key(39); await sleep(2000);
+  ok(await vids() >= v0 + 1 && (await A('items'))[0] === 'live5' && /新来了 1 个（来源栏刷新时看到最后一条消息变了/.test(await ring()), '来源栏刷新看到最后一条消息变了：取了一次，排第一');
+  /* 8 搜索结果不跟 */
+  await search('第'); await sleep(800);
+  v0 = await vids();
+  await push({ kind: 'new', chat: 'me', ids: [506] }); await push({ kind: 'gap', chat: null, ids: [] });
+  await sleep(3000);
+  ok(await vids() === v0, '开着搜索结果：推送不理');
+  const r = await ring();
+  console.log('  日志：' + r.split('\n').filter(l => /新来了|删了 \d+ 个|跟着取/.test(l)).map(l => l.replace(/^.* app: /, '')).join(' / '));
+  await page.evaluate(() => { window.__liveNew = []; localStorage.removeItem('stub.tops'); });
+  await key(10009); await sleep(500);
 }
 
 /* ---------- 来源栏显示哪些（ONLY=show；issue #14）：设置第一项进去，去掉勾的不在来源栏、转发列表里；「以后新出现的：不显示」=

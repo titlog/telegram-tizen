@@ -99,6 +99,7 @@ I18n.add("es", {
     "登录成功": "Sesión iniciada",
     "登录出错：{0}": "Error al iniciar sesión: {0}",
     "再按一次返回键退出": "Presiona Atrás otra vez para salir",
+    "这里新来了 {0} 个": "{0} nuevos aquí",
     "账号：{0}": "Cuenta: {0}",
     "账号 {0}": "Cuenta {0}",
     "这台电视上登录的 Telegram 账号。切换不用重新扫码；每个人的来源、看到哪里各记各的。": "Cuentas de Telegram con sesión iniciada en esta TV. Para cambiar de cuenta no hace falta volver a escanear; las fuentes y el progreso de cada persona se guardan por separado.",

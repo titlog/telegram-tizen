@@ -99,6 +99,7 @@ I18n.add("pt", {
     "登录成功": "Login concluído",
     "登录出错：{0}": "Erro ao entrar: {0}",
     "再按一次返回键退出": "Aperte Voltar de novo para sair",
+    "这里新来了 {0} 个": "{0} novos aqui",
     "账号：{0}": "Conta: {0}",
     "账号 {0}": "Conta {0}",
     "这台电视上登录的 Telegram 账号。切换不用重新扫码；每个人的来源、看到哪里各记各的。": "Contas do Telegram conectadas nesta TV. Para trocar não é preciso escanear de novo; as fontes e o progresso de cada pessoa ficam separados.",

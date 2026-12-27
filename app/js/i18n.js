@@ -178,6 +178,7 @@ var I18n = (function () {
         "登录成功": "Signed in",
         "登录出错：{0}": "Sign-in error: {0}",
         "再按一次返回键退出": "Press Back again to quit",
+        "这里新来了 {0} 个": "{0} new here",
         /* 账号 */
         "账号：{0}": "Account: {0}",
         "账号 {0}": "Account {0}",
