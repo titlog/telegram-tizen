@@ -166,6 +166,7 @@
         }
         R("账号：" + Accounts.list().length + " 个，当前 " + acct.id + "（库 " + acct.storage + "，" + Diag.priv(acct.name) + " id=" + Diag.priv(acct.userId) + "），Telegram 答的是 id=" +
           Diag.priv((me && me.id)) + " —— " + verdict);
+        R("本地存储 " + storageNote());
         var once = Store.once();
         if (once) { toast(once, 4000); }
         S.screen = "home";
@@ -448,6 +449,16 @@
     }
 
     /* ---------- 来源 ---------- */
+
+    /* 本地存储（localStorage）用了多少、最大的三项：存不进去的时候查是不是满了（来源栏显示哪些，issue #14 跟进） */
+    function storageNote() {
+        try {
+            var total = 0, big = [], i, k, n;
+            for (i = 0; i < localStorage.length; i++) { k = localStorage.key(i); n = k.length + (localStorage.getItem(k) || "").length; total += n; big.push([k, n]); }
+            big.sort(function (a, b) { return b[1] - a[1]; });
+            return Math.round(total / 1000) + "K 字、" + localStorage.length + " 项，最大的 " + big.slice(0, 3).map(function (b) { return b[0] + " " + Math.round(b[1] / 1000) + "K"; }).join("、");
+        } catch (e) { return "读不到：" + (e && e.message); }
+    }
 
     /* 来源前面的小字只留「网页」（群里发的网页列表，不是 Telegram 会话）。群 / 频道 / 私聊以前也写：来源栏 380 像素宽，
      * 这几个字把名字挤掉一截（「Group Forwarded by …」，西语、葡语更长），挑来源又用不着 —— 用户 11-29 指出 */
@@ -854,7 +865,7 @@
         if (k === 10009) { closeOpts(); return; }
         if (k === 38) { S.opts.focus = Math.max(0, S.opts.focus - 1); }
         else if (k === 40) { S.opts.focus = Math.min(S.opts.rows.length - 1, S.opts.focus + 1); }
-        else if (k === 13) { S.opts.note = ""; S.opts.rows[S.opts.focus].act(); }
+        else if (k === 13) { S.okSwallow = true; S.opts.note = ""; S.opts.rows[S.opts.focus].act(); }
         else { return; }
         drawOpts();
     }
@@ -872,7 +883,17 @@
     S.showPick = null;
     S.revealed = false;     // 藏起来的这次放出来了
     S.authed = false;       // 这次输对过 PIN
-    function kept(id) { return (S.show.mode === "only") === !!S.show.ids[id]; }      // 打着勾（没藏）
+    /* 打着勾（没藏）：单独选过的照选的，没选过的跟着「以后新出现的」（Store.srcShow） */
+    function kept(id) { var v = S.show; return v.keep[id] ? true : v.hid[id] ? false : v.mode !== "only"; }
+    function setKept(id, on) { if (on) { S.show.keep[id] = 1; delete S.show.hid[id]; } else { S.show.hid[id] = 1; delete S.show.keep[id]; } }
+    /* 存下来；存不进去（本地存储满了）说一声、当出事传：不然这次看着改好了，重开应用又变回去 */
+    function saveShow() {
+        if (Store.setSrcShow(S.show)) { return true; }
+        R("来源栏显示哪些存不进去（本地存储 " + storageNote() + "）");
+        toast(T("电视的存储空间满了，这个改动没存下来，重开应用后会变回去"), 6000);
+        Diag.incident("来源栏显示哪些存不进去");
+        return false;
+    }
     function shown(id) { return S.revealed || kept(id); }
     function itemShown(it) { var c = it && it.msg && it.msg.chat; return !(c && c.id) || shown(c.id); }
     /* 网页列表（群里发的收藏、分类链接）排最前面，再是有视频的会话；藏起来的拿掉 */
@@ -944,6 +965,7 @@
         if (S.pin) { closePin(false); }
         if (S.fwd) { closeFwd(); }
         if (S.showPick) { closeShow(true); }
+        if (S.srcMenu) { closeSrcMenu(); }
         if (S.screen === "player" && S.playing && !itemShown(S.playing)) { R("正在放的是藏起来的群里的，关掉"); finishPlayback(false); }
         if (S.mu.item && !itemShown(S.mu.item)) {
             stopMusic("藏起来的收回去了");
@@ -993,11 +1015,11 @@
         }).join("");
         $("show-list").style.transform = "translateY(" + (-top * 84) + "px)";
     }
-    /* 换「以后新出现的」：现在列着的照现在的样子显示 / 藏起来，换一种记法 */
+    /* 换「以后新出现的」：现在列着的照现在的样子记下来（单独选过），只有以后才出现的跟着新的走。
+     * 单独选过的不动 —— 1.4.2 以前换一次就照当时列着的重写，不在列表里的选择丢了 */
     function setShowMode(m) {
-        var ids = {};
-        S.srcAll.forEach(function (x) { if (kept(x.id) === (m === "only")) { ids[x.id] = 1; } });
-        S.show = { mode: m, ids: ids };
+        S.srcAll.forEach(function (x) { setKept(x.id, kept(x.id)); });
+        S.show.mode = m;
     }
     function showKey(k) {
         var p = S.showPick, r = p.rows[p.focus], i;
@@ -1010,6 +1032,8 @@
             return;
         }
         if (k !== 13 || !r || r.dis) { return; }
+        /* 按住确认时遥控器的自动重复：不再算一下（进这一页的那一下按久了，会落在第一行上把它切换掉） */
+        S.okSwallow = true;
         if (r.reveal) { if (S.revealed) { relock(Store.pin() ? "勾选表里按了锁上" : "勾选表里按了收起藏起来的"); } else { reveal(); } return; }
         if (r.pin === "set") {
             var had = !!Store.pin();
@@ -1031,9 +1055,8 @@
             return;
         }
         if (r.mode) { setShowMode(S.show.mode === "only" ? "hide" : "only"); }
-        else if (S.show.ids[r.id]) { delete S.show.ids[r.id]; }
-        else { S.show.ids[r.id] = 1; }
-        Store.setSrcShow(S.show);
+        else { setKept(r.id, !kept(r.id)); }
+        saveShow();
         if (S.srcChats) { setRail(S.srcChats); } else { drawShow(); }
     }
     /* quiet：叫的人（reveal / relock）自己接着调 afterShowChange */
@@ -2848,8 +2871,13 @@
                 if (s.id === "__acct") { S.zone = "grid"; renderRail(); updateFocus(); openAcct(); return; }
                 if (s.id === "__opts") { S.zone = "grid"; renderRail(); updateFocus(); openOpts(); return; }
                 if (s.id === "__lock") { relock(Store.pin() ? "来源栏里按了锁上" : "来源栏里按了收起藏起来的"); return; }
-                S.zone = "grid";
-                openSource(s);
+                /* 群、频道、网页列表：松开时打开，按住 650ms 开小菜单「在来源栏里藏起来」（issue #14 跟进）。按住时的自动重复不算新的一下 */
+                if (railHold) { return; }
+                var h = railHold = { s: s, at: Date.now(), fired: false };
+                h.timer = setTimeout(function () {
+                    /* 还按着：这一下的自动重复不能落到菜单上（不然一按住就藏了），等松开 */
+                    if (railHold === h && S.screen === "home" && S.zone === "rail") { h.fired = true; S.okSwallow = true; openSrcMenu(s); }
+                }, LONG_MS);
             }
             return;
         }
@@ -2867,6 +2895,47 @@
         else if (k === 13) { S.enterArmed = false; play(S.items[S.focus]); return; }
         else if (FWD_KEYS[k]) { openFwd(S.items[S.focus], "网格上按 " + FWD_KEYS[k]); return; }
         else { return; }
+        updateFocus();
+    }
+
+    var railHold = null;
+    function railRelease() {
+        var h = railHold;
+        railHold = null;
+        clearTimeout(h.timer);
+        if (h.fired || S.screen !== "home" || S.zone !== "rail") { return; }
+        S.zone = "grid";
+        openSource(h.s);
+    }
+
+    /* ---------- 来源栏上按住确认：藏起这个群（issue #14 跟进，12-27：「直接在来源栏里藏，不用进设置」） ----------
+     * 藏起来不用 PIN（只会让看得到的变少）；放回来要进「来源栏显示哪些」（设了 PIN 先输）。放出来的时候按住藏着的那个，是「放回来源栏」 */
+    S.srcMenu = null;
+    function openSrcMenu(s) {
+        var on = kept(s.id);
+        S.srcMenu = { s: s, on: on };
+        S.screen = "srcmenu";
+        $("srcmenu-h").textContent = s.title;
+        $("srcmenu-sub").textContent = on ? T("藏起来的不出现在来源栏、搜索结果和播放记录里。要放回来：设置 →「来源栏显示哪些」。") :
+                                            T("这个群是藏起来的，这次放出来了才看得到。");
+        $("srcmenu-list").innerHTML = "<div class='ai focus'>" + esc(on ? T("在来源栏里藏起来") : T("放回来源栏")) + "</div>";
+        $("srcmenu").classList.add("on");
+    }
+    function closeSrcMenu() { S.srcMenu = null; $("srcmenu").classList.remove("on"); S.screen = "home"; }
+    function srcMenuKey(k) {
+        if (k === 10009) { closeSrcMenu(); return; }
+        if (k !== 13) { return; }
+        var m = S.srcMenu, i = S.railFocus;
+        S.okSwallow = true;
+        closeSrcMenu();
+        setKept(m.s.id, !m.on);
+        saveShow();
+        R("来源栏上按住确认：" + (m.on ? "藏起来一个" : "放回来一个") + showNote());
+        toast(m.on ? T("藏起来了。要放回来：设置 →「来源栏显示哪些」") : T("放回来源栏了"), 4000);
+        afterShowChange();
+        S.zone = "rail";
+        S.railFocus = Math.max(0, Math.min(i, railItems().length - 1));
+        renderRail();
         updateFocus();
     }
 
@@ -2898,6 +2967,7 @@
     /* 在卡片上按确认开始播放：这一下的自动重复和松开都还落在播放器里，不能算「按住开菜单」。等它松开了才认确认键 */
     S.enterArmed = true;
     document.addEventListener("keyup", function (e) {
+        if (e.keyCode === 13 && railHold) { railRelease(); }
         if (e.keyCode === 13) { S.okSwallow = false; }
         if (e.keyCode === 13 && !enterHold) { S.enterArmed = true; }
         if (e.keyCode !== 13 || !enterHold) { return; }
@@ -2907,7 +2977,10 @@
         if (h.fired || S.screen !== "player" || S.menu || S.upnext) { return; }
         if (Date.now() - h.at >= LONG_MS) { openMenu(); } else { togglePlay(); }
     });
-    window.addEventListener("blur", function () { if (enterHold) { clearTimeout(enterHold.timer); enterHold = null; } });
+    window.addEventListener("blur", function () {
+        if (enterHold) { clearTimeout(enterHold.timer); enterHold = null; }
+        if (railHold) { clearTimeout(railHold.timer); railHold = null; }
+    });
 
     function playerKey(k) {
         if (enterHold && k !== 13) { clearTimeout(enterHold.timer); enterHold = null; }
@@ -2955,6 +3028,7 @@
         if (S.screen === "lang") { langKey(k); e.preventDefault(); return; }
         if (S.screen === "opts") { optsKey(k); e.preventDefault(); return; }
         if (S.screen === "show") { showKey(k); e.preventDefault(); return; }
+        if (S.screen === "srcmenu") { srcMenuKey(k); e.preventDefault(); return; }
         if (S.screen === "home") { homeKey(k); e.preventDefault(); }
         else if (S.screen === "player") { playerKey(k); e.preventDefault(); }
         else if (S.screen === "music") { musicKey(k); e.preventDefault(); }

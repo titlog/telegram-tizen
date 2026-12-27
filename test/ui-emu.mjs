@@ -169,7 +169,9 @@ var TG = (function () {
     sources: async function () { var tops = JSON.parse(localStorage.getItem("stub.tops") || "{}");
       return [{ id: "me", title: "Test", kind: "group" }, { id: 1, title: "视频分享群", kind: "group" }, { id: 4, title: "BotFather", kind: "user" },
       { id: 2, title: "一个名字特别长的频道名字特别长的频道", kind: "channel" }, { id: 3, title: "空的群", kind: "group" }, { id: 6, title: "音乐频道", kind: "channel" },
-      { id: 7, title: "退出了的频道", kind: "channel" }].map(function (s) { s.top = tops[s.id] || 1; return s; }); },
+      { id: 7, title: "退出了的频道", kind: "channel" }].map(function (s) { s.top = tops[s.id] || 1; return s; })
+      /* stub.drop：暂时不在会话列表里的（不在最近 40 个会话里了，ONLY=hide） */
+      .filter(function (s) { return !(JSON.parse(localStorage.getItem("stub.drop") || "[]")).includes(s.id); }); },
     /* 开着的来源跟着变（ONLY=live，issue #15）：测试从页面里叫 window.__live({kind, chat, ids})，当成 Telegram 推过来的；
      * window.__liveNew 里的排在「Test」最前面（手机上刚转来的），window.__liveGone 里的不再给（删掉了）；window.__vids 数取过几次 */
     onChange: function (fn) { window.__live = fn; },
@@ -899,9 +901,12 @@ if (!process.env.ONLY || process.env.ONLY === 'live') {
   await key(37, 4); await key(38, 15);
   for (let i = 0; i < 10 && !/^Test/.test(await txt('#rail-list .src.focus') || ''); i++) await key(40);
   await key(13); await sleep(1500);
-  await key(39, 2); await sleep(200);
+  /* 光标落在最近看过的那部（整轮跑时前面放过别的）：挪到第 3 部（不是网页链接） */
+  await key(38, 4); await sleep(100);
+  const c0 = (await A('focus')) % 3;
+  if (c0 < 2) await key(39, 2 - c0); await sleep(200);
   const items0 = await A('items'), k0 = items0[await A('focus')];
-  ok(items0.length > 3 && k0 === items0[2], '开着 Test，' + items0.length + ' 部，光标在第 3 部 ' + k0);
+  ok(items0.length > 3 && k0 === items0[2] && /^k\d/.test(k0), '开着 Test，' + items0.length + ' 部，光标在第 3 部 ' + k0);
   /* 1 推过来一部新的 */
   let v0 = await vids();
   await fresh('live1', 501, 0, '手机上刚转来的');
@@ -936,7 +941,7 @@ if (!process.env.ONLY || process.env.ONLY === 'live') {
   await sleep(1200);
   let items2 = await A('items');
   ok(!items2.includes('live1') && items2.length === items1.length - 1 && items2[await A('focus')] === k0 && await vids() === v0, '删掉的一部拿掉了，没去取，光标还在原来那部');
-  const fi = await A('focus'), fk = items2[fi], nextK = items2[fi + 1], fid = await page.evaluate((k) => window.__stubItems.find(x => x.key === k).msg.id, fk);
+  const fi = await A('focus'), fk = items2[fi], nextK = items2[fi + 1], fid = await page.evaluate(() => window.__app.item().msg.id);
   await push({ kind: 'del', chat: null, ids: [fid] });
   await sleep(1200);
   items2 = await A('items');
@@ -1043,7 +1048,7 @@ if (!process.env.ONLY || process.env.ONLY === 'show') {
   await shot('70-show-search');
   /* 上次的来源藏起来了：开机开第一个显示的 */
   await toRailItem(/特别长的频道/);
-  await page.evaluate(() => { const v = Store.srcShow(); v.ids = {}; v.ids[1] = 1; Store.setSrcShow(v); });
+  await page.evaluate(() => { const v = Store.srcShow(); v.keep = { 1: 1 }; v.hid = {}; Store.setSrcShow(v); });
   await page.reload(); await sleep(3000);
   ok(/上次的来源藏起来了/.test(await ring()) && /视频分享群/.test(await txt('#src-title') || ''), '上次的来源藏起来了，开机开了第一个显示的：' + await txt('#src-title'));
   /* 全藏了：说清楚 */
@@ -1062,6 +1067,99 @@ if (!process.env.ONLY || process.env.ONLY === 'show') {
      '改回来：都打勾、来源栏又全了、网格有片子：' + (await rail()).join(' | ') + ' ‖ ' + r3.join(' | ') + ' ‖ 网格 ' + await page.evaluate(() => document.querySelectorAll('.card').length) + ' 张，' + await txt('#src-title') + '，' + await txt('#empty'));
   const lg = (await ring()).split('\n').filter(l => /来源栏显示哪些|来源栏藏起来|只显示打了勾/.test(l)).map(l => l.replace(/^.* app: /, ''));
   ok(lg.length >= 3 && !lg.some(l => /视频分享群|特别长/.test(l)), '日志里只有数目、没有名字：' + lg.slice(0, 4).join(' / '));
+}
+
+/* ---------- 去掉的勾自己回来（ONLY=hide；issue #14 跟进，12-27）：1.4.2 以前换「以后新出现的」只照当时列着的重写，不在列表里的
+ * 去掉的勾丢了。现在每个会话单独记；老格式读得进来；进这一页那一下按久了（自动重复）不切换第一行；存不进去说清楚；
+ * 来源栏上按住确认藏起来（松开才打开、返回取消）---------- */
+if (process.env.ONLY === 'hide') {
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
+  const rail = () => page.evaluate(() => [...document.querySelectorAll('#rail-list .src')].map(e => e.textContent));
+  const scr = () => page.evaluate(() => window.__app.screen());
+  const showRows = () => page.evaluate(() => [...document.querySelectorAll('#show .ai')].map(e => {
+    const ck = e.querySelector('.ck'), k = e.querySelector('.k');
+    return (e.classList.contains('focus') ? '> ' : '  ') + (ck ? (ck.textContent ? '[✓] ' : '[ ] ') : '') +
+      e.textContent.slice((ck ? ck.textContent.length : 0) + (k ? k.textContent.length : 0)); }));
+  const showGoto = async (re) => { const rs = await showRows(), i = rs.findIndex(r => re.test(r)), c = rs.findIndex(r => r.startsWith('> ')); if (i !== c) await key(i > c ? 40 : 38, Math.abs(i - c)); await sleep(100); };
+  const railTo = async (re) => { await key(37, 4); await key(40, 30); for (let i = 0; i < 16 && !re.test(await txt('#rail-list .src.focus') || ''); i++) await key(38); };
+  const openShowPanel = async () => { await railTo(/^(设置|Settings)/); await key(13); await sleep(300); await key(13); await sleep(400); };
+  const closeAll = async () => { await key(10009); await sleep(300); await key(10009); await sleep(800); };
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('tg.srcShow.v1') || 'null'));
+  const reload = async () => { await page.reload(); await sleep(3500); };
+  const chats = () => rail().then(r => r.filter(x => /视频分享群|特别长的频道|Test|音乐频道/.test(x)));
+  /* 1 老格式（1.4.0–1.4.2）读得进来：藏着视频分享群 */
+  await page.evaluate(() => { localStorage.setItem('tg.srcShow.v1', JSON.stringify({ mode: 'hide', ids: { 1: 1 } })); localStorage.removeItem('stub.drop'); });
+  await reload();
+  ok(!(await chats()).some(x => /视频分享群/.test(x)) && (await chats()).length === 3, '老格式：视频分享群还藏着：' + (await chats()).join(' | '));
+  /* 2 报告者那样：视频分享群暂时不在列表里，「以后新出现的」切到不显示再切回显示；它回来时还是藏着的 */
+  await page.evaluate(() => localStorage.setItem('stub.drop', '[1]'));
+  await reload();
+  await openShowPanel();
+  ok(!(await showRows()).some(r => /视频分享群/.test(r)), '视频分享群这会儿不在勾选表里');
+  await showGoto(/以后新出现的|New groups/); await key(13); await sleep(200);
+  await showGoto(/以后新出现的|New groups/); await key(13); await sleep(200);
+  const st1 = await stored();
+  ok(st1.mode === 'hide' && st1.hid && st1.hid[1] && st1.ids && st1.ids[1], '切了两次：还是「显示」，单独藏的视频分享群还记着（老版本认的 ids 也有）：' + JSON.stringify(st1));
+  await closeAll();
+  await page.evaluate(() => localStorage.removeItem('stub.drop'));
+  await reload();
+  await openShowPanel();
+  const rows2 = await showRows();
+  ok(rows2.some(r => /^\s*\[ \] 视频分享群/.test(r)) && !(await page.evaluate(() => [...document.querySelectorAll('#rail-list .src')].some(e => /视频分享群/.test(e.textContent)))),
+     '视频分享群回到列表里：还是去掉勾的、不在来源栏：' + rows2.filter(r => /视频分享群/.test(r)).join());
+  await closeAll();
+  /* 3 进这一页的那一下按久了：自动重复的确认不切换第一行（「以后新出现的」） */
+  const mode0 = (await stored()).mode;
+  await railTo(/^(设置|Settings)/); await key(13); await sleep(300);
+  for (let i = 0; i < 4; i++) { await ev('keydown', 13); await sleep(60); }
+  await ev('keyup', 13); await sleep(300);
+  const rows3 = await showRows();
+  ok(await scr() === 'show' && (await stored()).mode === mode0 && /^> /.test(rows3[0]), '按住确认进来：自动重复的四下都没切换第一行：' + rows3[0]);
+  /* 3b 一行上按住确认：只切换一次 */
+  await showGoto(/特别长的频道/);
+  for (let i = 0; i < 4; i++) { await ev('keydown', 13); await sleep(60); }
+  await ev('keyup', 13); await sleep(200);
+  ok((await showRows()).some(r => /^> \[ \] 一个名字特别长/.test(r)), '一行上按住确认：只去掉了一次勾');
+  await key(13); await sleep(200);
+  ok((await showRows()).some(r => /^> \[✓\] 一个名字特别长/.test(r)), '松开再按：勾回来');
+  await closeAll();
+  /* 4 存不进去：说清楚 */
+  await openShowPanel();
+  await page.evaluate(() => { const set = Storage.prototype.setItem; window.__unfull = () => { Storage.prototype.setItem = set; };
+    Storage.prototype.setItem = function (k, v) { if (/^tg\.srcShow/.test(k)) { throw new DOMException('full', 'QuotaExceededError'); } return set.call(this, k, v); }; });
+  await showGoto(/特别长的频道/); await key(13); await sleep(300);
+  const t4 = await txt('#toast');
+  ok(/存储空间满了|storage is full/.test(t4) && /来源栏显示哪些存不进去（本地存储 \d+K 字/.test(await ring()), '存不进去：提示「' + t4 + '」，日志写了本地存储用了多少');
+  await page.evaluate(() => window.__unfull());
+  await key(13); await sleep(200);
+  await closeAll();
+  ok(/本地存储 \d+K 字、\d+ 项，最大的 /.test(await ring()), '启动时记一行本地存储用了多少：' + (/本地存储 [^\n]*/.exec(await ring()) || [''])[0]);
+  /* 5 来源栏上按住确认：小菜单，返回取消；再按住、确认 → 藏起来，提示，来源栏里没了，存下来了 */
+  await railTo(/特别长的频道/);
+  const src0 = await txt('#src-title');
+  await ev('keydown', 13); await sleep(300);
+  ok(await scr() === 'home', '按下去 300ms：还没开菜单、也没打开');
+  await sleep(500);
+  for (let i = 0; i < 3; i++) { await ev('keydown', 13); await sleep(60); }
+  await ev('keyup', 13); await sleep(300);
+  ok(await scr() === 'srcmenu' && /特别长的频道/.test(await txt('#srcmenu-h')) && /在来源栏里藏起来|Hide from/.test(await txt('#srcmenu-list')) && await txt('#src-title') === src0,
+     '按住 650ms：小菜单「' + await txt('#srcmenu-list') + '」，松开不打开这个来源');
+  await shot('72-hide-menu');
+  await key(10009); await sleep(300);
+  ok(await scr() === 'home' && (await chats()).some(x => /特别长的频道/.test(x)), '返回：取消，什么都没变');
+  await ev('keydown', 13); await sleep(900); await ev('keyup', 13); await sleep(300);
+  await key(13); await sleep(600);
+  const t5 = await txt('#toast'), st5 = await stored();
+  ok(!(await chats()).some(x => /特别长的频道/.test(x)) && /藏起来了|Hidden\./.test(t5) && st5.hid && st5.hid[2] && await scr() === 'home',
+     '确认：藏起来了，提示「' + t5 + '」，来源栏里没了：' + (await chats()).join(' | '));
+  /* 6 短按还是打开 */
+  await railTo(/^Test/);
+  await key(13); await sleep(1200);
+  ok(/^Test/.test(await txt('#src-title') || '') && await scr() === 'home', '短按：打开 Test');
+  /* 收拾：全显示 */
+  await page.evaluate(() => { localStorage.removeItem('tg.srcShow.v1'); localStorage.removeItem('stub.drop'); });
+  await reload();
 }
 
 /* ---------- 藏起来的、PIN 码（ONLY=pin；issue #14 跟进）：来源栏最下面「藏起来的」放出来 / 收回去；设 PIN（屏幕键盘、数字键）；

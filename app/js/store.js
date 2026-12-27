@@ -72,8 +72,23 @@ var Store = (function () {
     /* 来源栏显示哪些（issue #14）：mode "hide" = ids 里的藏起来、别的（以后新出现的也）显示；mode "only" = 只显示 ids 里的。
      * ids 的键是会话 id（收藏夹是自己的用户编号）或网页列表的 id */
     var VKEY = mine("tg.srcShow.v1");
-    function srcShow() { var v = read(VKEY, null); return v && v.ids && (v.mode === "hide" || v.mode === "only") ? v : { mode: "hide", ids: {} }; }
-    function setSrcShow(v) { write(VKEY, v); }
+    /* 1.4.3 起每个会话单独记：keep = 打了勾的，hid = 去掉勾的，两边都没有的跟着 mode（"only" = 以后新出现的不显示）。
+     * 1.4.0–1.4.2 只记一张 ids（mode "hide" 时是去掉勾的，"only" 时是打了勾的），换 mode 时照当时列着的那些重写 —— 当时不在列表里的
+     * （不在最近 40 个会话里、还没问出有视频）去掉的勾就丢了，过一阵它回到列表里又是打着勾的（issue #14 跟进，12-27）。
+     * ids 照旧写一份（照 mode 取 keep 或 hid），退回老版本时还认得 */
+    function srcShow() {
+        var v = read(VKEY, null);
+        if (!v || (v.mode !== "hide" && v.mode !== "only")) { return { mode: "hide", hid: {}, keep: {} }; }
+        if (v.hid && v.keep) { return { mode: v.mode, hid: v.hid, keep: v.keep }; }
+        var ids = v.ids || {};
+        return { mode: v.mode, hid: v.mode === "hide" ? ids : {}, keep: v.mode === "only" ? ids : {} };
+    }
+    /* 存不进去（本地存储满了）回 false：写完读回来对一下 */
+    function setSrcShow(v) {
+        var out = { mode: v.mode, hid: v.hid, keep: v.keep, ids: v.mode === "only" ? v.keep : v.hid }, s = JSON.stringify(out);
+        write(VKEY, out);
+        try { return localStorage.getItem(VKEY) === s; } catch (e) { return false; }
+    }
     /* PIN 码（issue #14 跟进，2026-12-27）：每个账号可选一个。存加了盐的散列（s 盐，h 散列）、连着输错几次（f）、锁到什么时候（until） */
     var PINKEY = mine("tg.pin.v1");
     function pin() { var p = read(PINKEY, null); return p && p.s && p.h ? p : null; }

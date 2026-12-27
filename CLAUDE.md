@@ -110,7 +110,7 @@ TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下�
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1 / &flood=N）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / ?freezefatal= / ?prepause=1 / ?seekjank=（配 LAT=1500）/ ?nostart=1 / n_nomoov.mp4 / p_gap1s.mp4 / o_opus441.mp4 / z_zerohead.mkv，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / show / live / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone / pin 只在单跑时走（会改账号），UILANG=en 英文界面）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / show / live / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone / pin / hide 只在单跑时走（会改账号 / 改勾选），UILANG=en 英文界面）
 ```
 **自测构建（--diag / --loginexpiry / --samples / --music / --forward / --fit / --live / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
@@ -166,6 +166,9 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   **CSS 滤镜在电视上很贵**，模糊用小图拉伸。**设置第一项「来源栏显示哪些」**（issue #14，每个账号一份）：去掉勾的不在来源栏、搜索结果、
   播放记录、转发列表里，「以后新出现的：不显示」= 只显示打了勾的；**往来源栏放东西走 `setRail`，列片子的地方过 `itemShown`**。
   1.4.1 可选 PIN 码：**来源栏里平时不留痕迹**（用户：此地无银三百两），这一页第一行临时放出来，退到后台 / 退出 / 「锁上」收回去（`relock`）。
+  1.4.3：**每个会话的勾单独记**（`keep` / `hid`，没选过的才跟着「以后新出现的」；1.4.2 以前换这一行只照当时列着的重写，不在表里的勾丢了），
+  存完读回来对；**设置页、勾选表、菜单里按了确认，松开前不再认确认**（`S.okSwallow`：遥控器按住会自动重复）；来源栏上松开才打开，
+  按住开小菜单「在来源栏里藏起来」（`railHold` / `openSrcMenu`，弹出时也吞掉还按着的那一下）。
   **开着的来源跟着 Telegram 变**（issue #15）：Telegram 本来就把新消息、删消息推给这个会话（mtcute 连上时叫过 `updates.getState`），
   tg.js 听 `onServerUpdate`（`pushed`，**不开 mtcute 的更新循环、不换壳**），app.js 新来的取第一页插进去、删掉的直接拿掉，不在主页时等回来再做（`onLive`）；
   推送没到的靠来源栏那一圈看最后一条消息变没变。电视自己转发、删除不推给自己（自测用定时转发）。→ [docs/界面.md](docs/界面.md)

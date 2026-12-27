@@ -54,10 +54,11 @@
             var st = Diag.status();
             check("设置页：诊断日志开着、写着这台电视的编号、有接收地址", window.__app.screen() === "opts" && line().indexOf(st.device) >= 0 && st.configured,
                   "那行字：" + line() + (st.configured ? "" : "（这个构建没有接收地址：deploy.sh --diag 应该写进了 DIAG_TO）"));
-            key(40);
+            /* 第一行是「来源栏显示哪些」（1.4.0），往下两行才是「上传诊断日志」 */
+            key(40); key(40);
             return wait(300);
         }).then(function () {
-            key(13);
+            tap(13);
             return until(function () { var l = Diag.status().last; return l && l.manual ? l : null; }, 25000);
         }).then(function (l) {
             check("按「上传诊断日志」，那行字写出编号", l && l.ok && line().indexOf(l.id) >= 0, l ? (l.ok ? "编号 " + l.id + "，那行字：" + line() : "没传上：" + l.why) : "25 秒没结果");
@@ -65,11 +66,11 @@
             key(38);
             return wait(300);
         }).then(function () {
-            key(13);
+            tap(13);
             return wait(300);
         }).then(function () {
             check("关掉：不记录、缓冲清空", !Diag.enabled() && Diag.status().lines === 0, "enabled=" + Diag.enabled() + "，缓冲 " + Diag.status().lines + " 行，那行字：" + line());
-            key(13);
+            tap(13);
             return wait(300);
         }).then(function () {
             check("再打开", Diag.enabled() && line().indexOf(Diag.status().device) >= 0, "那行字：" + line());
