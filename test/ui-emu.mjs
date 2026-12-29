@@ -879,6 +879,60 @@ if (!process.env.ONLY || process.env.ONLY === 'fit') {
   await key(10009); await sleep(800);
 }
 
+/* ---------- 字幕样式（ONLY=substyle；issue #12）：菜单「字幕样式…」进一页，左右键换大小 / 位置 / 颜色 / 背景，字幕当场变；没有对白时放一句示例；
+ * 返回回到菜单、再返回关掉；重新加载还记着；恢复默认；字幕时间一下 0.1 秒、按住变快；图形字幕那行是灰的 ---------- */
+if (!process.env.ONLY || process.env.ONLY === 'substyle') {
+  const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
+  const look = () => page.evaluate(() => { const d = document.getElementById('sub'), sp = d.firstChild, c = getComputedStyle(d), b = getComputedStyle(sp), r = sp.getBoundingClientRect();
+    return { size: c.fontSize, bottom: c.bottom, color: c.color, bg: b.backgroundColor, text: sp.textContent, right: Math.round(r.right), ov: getComputedStyle(document.getElementById('ov')).display }; });
+  const menuOn = () => page.evaluate(() => document.getElementById('menu').classList.contains('on'));
+  const STYLE_RE = /字幕样式|Subtitle style/;
+  await search('双音轨'); await key(13); await sleep(3000);
+  await hold(13, 900); await sleep(300);
+  await goto(r => r.includes(L('片子里', 'in the file'))); await key(13); await sleep(500);
+  const d0 = await look();
+  ok(d0.size === '54px' && d0.color === 'rgb(255, 255, 255)' && d0.bg === 'rgba(0, 0, 0, 0)', '默认和以前一样：' + JSON.stringify(d0));
+  await hold(13, 900); await sleep(300); await goto(r => STYLE_RE.test(r));
+  await hold(13, 600); await sleep(300);
+  const rows = await menuRows();
+  ok(rows.filter(r => r.startsWith('# ')).length === 5 && /^> ← 100% →/.test(rows[1]), '进了样式那页（按住确认的自动重复没有又按一下）：' + rows.join(' | '));
+  const s0 = await look();
+  ok(s0.bottom === '64px' && s0.ov === 'none' && s0.text.length > 0, '进度条收起来、有字可看：' + JSON.stringify(s0));
+  await key(39, 3); await key(40); await key(39, 2); await key(40); await key(39); await key(40); await key(39); await sleep(200);
+  const s1 = await look();
+  ok(s1.size === '95px' && s1.bottom === '162px' && s1.color === 'rgb(255, 225, 77)' && s1.bg === 'rgba(0, 0, 0, 0.55)' && s1.right <= 1200, '175%、15%、黄、半透明黑，没钻到菜单下面：' + JSON.stringify(s1));
+  await shot('75-substyle');
+  await key(10009); await sleep(200);
+  ok(await menuOn() && (await menuRows()).some(r => r.startsWith('> ') && STYLE_RE.test(r)), '返回回到菜单，光标在「字幕样式…」上');
+  await key(10009); await sleep(300);
+  ok(!(await menuOn()) && !(await page.evaluate(() => document.getElementById('player').classList.contains('substyle'))), '再返回关掉');
+  await page.evaluate(() => { document.getElementById('v').currentTime = 11; }); await sleep(1500);
+  await shot('76-substyle-play');
+  /* 字幕时间 */
+  await hold(13, 900); await sleep(300); await goto(offsetRow); await key(39, 2);
+  const o1 = (await menuRows()).find(offsetRow);
+  await hold(39, 1500);
+  const o2 = (await menuRows()).find(offsetRow);
+  const num = (r) => parseFloat(/[\d.]+/.exec(r)[0]);
+  ok(num(o1) === 0.2 && num(o2) > 2, `字幕时间：按两下 ${num(o1)} 秒，再按住 1.5 秒到 ${num(o2)} 秒`);
+  await key(10009); await key(10009); await sleep(800);
+  await page.reload(); await sleep(2500);
+  await search('双音轨'); await key(13); await sleep(3000);
+  const s2 = await look();
+  ok(s2.size === '95px' && s2.color === 'rgb(255, 225, 77)', '重新加载还记着：' + JSON.stringify(s2));
+  await hold(13, 900); await sleep(300); await goto(r => STYLE_RE.test(r)); await key(13); await sleep(200);
+  await key(40, 4); await key(13); await sleep(200);
+  const s3 = await look();
+  ok(s3.size === '54px' && s3.bottom === '64px' && s3.color === 'rgb(255, 255, 255)' && s3.bg === 'rgba(0, 0, 0, 0)', '恢复默认：' + JSON.stringify(s3));
+  await key(10009);
+  /* 图形字幕：把正在显示的那条标成图形的，那行应当是灰的 */
+  await key(10009); await sleep(200);
+  await page.evaluate(() => { const t = window.__app.subs(); t.emb[t.on].track.kind = 'image'; });
+  await hold(13, 900); await sleep(300);
+  ok((await menuRows()).some(r => r.startsWith('- ') && STYLE_RE.test(r)), '图形字幕：「字幕样式」那行是灰的');
+  await key(10009); await key(10009); await sleep(800);
+}
+
 /* ---------- 开着的来源跟着变（ONLY=live；issue #15）：Telegram 推过来「新来了」→ 取一次第一页、插在最前、光标留在原来那部、说一声；
  * 一串推送只取一次；别的会话的不理；删掉的直接拿掉（光标那部删了落到下一部）；放片子时来的等退出播放再取；缺了一段也取；
  * 搜索结果不跟；推送没来、来源栏刷新时看到最后一条消息变了也取 ---------- */

@@ -2,7 +2,7 @@
  *
  *   Subs.isSubFile(name) / Subs.decode(bytes) → 文字 / Subs.parse(text, name) → [{s, e, text, top}]
  *   var tr = Subs.track(codec, codecPrivate)   tr.add(pts, dur, data, opts) / tr.addEvents(list) / tr.count() / tr.kind（"text" | "image"）
- *   var r = Subs.renderer(subEl, topEl, canvasEl)   r.set(tr | null) / r.offset(sec) / r.tick(t) / r.clear()
+ *   var r = Subs.renderer(subEl, topEl, canvasEl)   r.set(tr | null) / r.offset(sec) / r.sample(没字幕时显示的示例，"" 关) / r.tick(t) / r.clear()
  *
  * 电视主线程上跑：tick 每 100ms 一次，二分找；显示的内容没变就不碰 DOM。PGS 只存原始字节，轮到显示才解，解过的那张留着。 */
 var Subs = (function () {
@@ -472,7 +472,7 @@ var Subs = (function () {
     /* ---------- 画 ---------- */
 
     function renderer(subEl, topEl, canvasEl) {
-        var cur = null, off = 0, lastText = null, lastImg = -1, lastGen = -1, dirty = false;
+        var cur = null, off = 0, sample = "", lastText = null, lastImg = -1, lastGen = -1, dirty = false;
         var g = canvasEl ? canvasEl.getContext("2d") : null, scratch = null;
 
         function setText(bottom, top) {
@@ -510,6 +510,8 @@ var Subs = (function () {
         var api = {};
         api.set = function (tr) { cur = tr || null; api.clear(); };
         api.offset = function (sec) { off = +sec || 0; lastText = null; lastImg = -1; lastGen = -1; };
+        /* 调字幕样式时用：这一刻没有对白也有一句可看 */
+        api.sample = function (text) { sample = text || ""; lastText = null; };
         api.clear = function () { setText("", ""); clearPic(); lastText = null; lastGen = -1; };
         api.tick = function (t) {
             if (!cur) { return; }
@@ -528,7 +530,7 @@ var Subs = (function () {
                 seen[kk] = 1;
                 (x.top ? top : bottom).push(x.text);
             }
-            setText(bottom.join("\n"), top.join("\n"));
+            setText(bottom.join("\n") || sample, top.join("\n"));
         };
         return api;
     }

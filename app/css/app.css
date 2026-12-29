@@ -82,15 +82,24 @@ video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; back
 #spin-text .sub { margin-top: 10px; font-size: 24px; color: #8b939b; }
 @keyframes rot { to { transform: rotate(360deg); } }
 /* ---------- 字幕（subs.js） ---------- */
-/* 文字字幕：底部居中，白字黑边（text-shadow 一圈，不用滤镜）；进度条浮层出来时整体抬到它上面（#player.ovon） */
-#sub { position: absolute; left: 140px; width: 1640px; bottom: 64px; text-align: center; font-size: 54px; line-height: 1.32;
-       color: #fff; white-space: pre-line; pointer-events: none; font-weight: 600;
+/* 文字字幕：底部居中，白字黑边（text-shadow 一圈，不用滤镜）；进度条浮层出来时整体抬到它上面（#player.ovon）。
+ * 大小、位置、颜色、背景是 #player 上的变量（app.js 的 applySubStyle，issue #12），没设就是逗号后面的默认值 */
+#sub { position: absolute; left: 140px; width: 1640px; bottom: var(--sub-bottom, 64px); text-align: center; font-size: var(--sub-size, 54px); line-height: 1.32;
+       color: var(--sub-color, #fff); white-space: pre-line; pointer-events: none; font-weight: 600;
        text-shadow: -3px -3px 0 #000, 3px -3px 0 #000, -3px 3px 0 #000, 3px 3px 0 #000, 0 3px 0 #000, 0 -3px 0 #000, 3px 0 0 #000, -3px 0 0 #000, 0 0 10px #000; }
 /* 要放在上面的（ASS 的 \an7–9、标牌字幕） */
-#subtop { position: absolute; left: 140px; width: 1640px; top: 56px; text-align: center; font-size: 46px; line-height: 1.32;
-          color: #fff; white-space: pre-line; pointer-events: none; font-weight: 600;
+#subtop { position: absolute; left: 140px; width: 1640px; top: 56px; text-align: center; font-size: var(--subtop-size, 46px); line-height: 1.32;
+          color: var(--sub-color, #fff); white-space: pre-line; pointer-events: none; font-weight: 600;
           text-shadow: -3px -3px 0 #000, 3px -3px 0 #000, -3px 3px 0 #000, 3px 3px 0 #000, 0 3px 0 #000, 0 -3px 0 #000, 3px 0 0 #000, -3px 0 0 #000, 0 0 10px #000; }
-#player.ovon #sub { bottom: 280px; }
+/* 背景贴着字：一整块（inline-block），行内元素一行一块的话半透明的会叠出深色的条 */
+#sub span, #subtop span { display: inline-block; max-width: 100%; vertical-align: bottom; background: var(--sub-bg, transparent); border-radius: 8px; }
+#player.subbg #sub span, #player.subbg #subtop span { padding: 2px 22px; box-sizing: border-box; }
+#player #sub span:empty, #player #subtop span:empty { padding: 0; background: none; }
+#player.ovon #sub { bottom: var(--sub-bottom-ov, 280px); }
+/* 调字幕样式：菜单占着右边 720px，字幕挪到左边剩下的地方；进度条收起来，看得到真正的位置 */
+#player.substyle #sub { left: 40px; width: 1120px; bottom: var(--sub-bottom, 64px); }
+#player.substyle #subtop { left: 40px; width: 1120px; }
+#player.substyle #ov { display: none; }
 #subpic { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
 
 #perr { position: absolute; left: 200px; top: 330px; width: 1520px; text-align: center; font-size: 36px; line-height: 1.6;

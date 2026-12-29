@@ -55,7 +55,8 @@
   「以后新出现的群和频道」选不显示，就只显示打了勾的。只改这台电视，每个账号各有各的；防的是拿着遥控器的人，不是加密。
 - **转发**：网格上选中一部片子（或者正在放的时候）按遥控器的红键（或者四个彩色点的那个键），选收藏夹或者一个群 / 频道，
   按确认就转过去；长按确认的菜单里也有。只列你能发东西的群和频道，光标落在上次转到的那个上。开了「限制转发」的群 / 频道里的片子转不了。
-- **多音轨、字幕**：播放时长按确认键开菜单，换音轨（国语 / 粤语 / 原声）、开字幕、调字幕时间、换清晰度。
+- **多音轨、字幕**：播放时长按确认键开菜单，换音轨（国语 / 粤语 / 原声）、开字幕、调字幕时间（一下 0.1 秒，按住变快）、换清晰度。
+  「字幕样式…」里调字幕的大小、位置、颜色、背景，所有片子都用这个（图形字幕是图片，改不了）。
   字幕可以是片子里带的（MP4 的 mov_text，MKV 的 SRT / ASS / PGS 图形字幕），也可以是和片子发在同一个群里的
   `.srt` / `.ass` 文件（GBK、Big5 编码也认）。对白不是界面语言时，自动开界面语言的字幕（中文界面就是中文字幕）。
 - **连续剧自动放下一集**（认「第 3 集」「S01E03」「EP03」「[03]」），放完倒计时 8 秒。
@@ -174,7 +175,7 @@ zsh tools/deploy.sh          # 终端 2
 ```
 
 桌面上的测试在 `test/`：`check.mjs` 对照 ffprobe 校验 MP4 解析，`check-mkv.mjs` 逐帧校验 MKV 解析，`check-subs.mjs` 校验字幕
-（PGS 和 ffmpeg 的渲染逐像素比），`check-flac.mjs` 拿 ffmpeg 逐字节对 FLAC 解码，`legacy-bigint.mjs` 拿原生 BigInt 对拍 Tizen 5.0 那份的大数运算，`run.mjs` 测播放引擎，`ui-emu.mjs` 用假数据把界面走一遍并截图，`readme-shots.mjs` 重拍 README 里的截图，`check-ts.mjs` 拿 ffprobe 逐帧对 MPEG-TS 的解析，`i18n.mjs` 检查界面上每句话都有英文、西语、葡语，`apikey.mjs` 走一遍 API ID 从哪来和填写页（`ui-emu.mjs`、`readme-shots.mjs` 加 `UILANG=en` 跑英文界面）。
+（PGS 和 ffmpeg 的渲染逐像素比），`check-flac.mjs` 拿 ffmpeg 逐字节对 FLAC 解码，`check-mp3.mjs` 拿整首解的逐采样对 MP3 分段解，`legacy-bigint.mjs` 拿原生 BigInt 对拍 Tizen 5.0 那份的大数运算，`run.mjs` 测播放引擎，`ui-emu.mjs` 用假数据把界面走一遍并截图，`readme-shots.mjs` 重拍 README 里的截图，`check-ts.mjs` 拿 ffprobe 逐帧对 MPEG-TS 的解析，`i18n.mjs` 检查界面上每句话都有英文、西语、葡语，`apikey.mjs` 走一遍 API ID 从哪来和填写页（`ui-emu.mjs`、`readme-shots.mjs` 加 `UILANG=en` 跑英文界面）。
 它们要 Playwright 和 ffmpeg（MKV 那套还要 mkvtoolnix），测试片自己生成（见各文件开头）。结论和调试方法在 [`CLAUDE.md`](CLAUDE.md)，每件事的前因后果和测量记录按主题在 [`docs/`](docs/)。
 
 ## 目录

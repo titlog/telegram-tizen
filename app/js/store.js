@@ -69,6 +69,10 @@ var Store = (function () {
     var FITKEY = mine("tg.fit.v1");
     function fit() { var f = read(FITKEY, "fit"); return f === "zoom" || f === "fill" ? f : "fit"; }
     function setFit(f) { write(FITKEY, f); }
+    /* 字幕样式（issue #12，2026-12-29）：{size, pos, bg, color}，所有片子共用；认不认得由 app.js 的 STYLES 定 */
+    var SSKEY = mine("tg.subStyle.v1");
+    function subStyle() { var s = read(SSKEY, {}); return s && typeof s === "object" ? s : {}; }
+    function setSubStyle(s) { write(SSKEY, s); }
     /* 来源栏显示哪些（issue #14）：mode "hide" = ids 里的藏起来、别的（以后新出现的也）显示；mode "only" = 只显示 ids 里的。
      * ids 的键是会话 id（收藏夹是自己的用户编号）或网页列表的 id */
     var VKEY = mine("tg.srcShow.v1");
@@ -233,5 +237,5 @@ var Store = (function () {
         return put("cover", key, v, 800);    // 缩略图 20–40KB，800 张 ~30MB
     }
 
-    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, fit: fit, setFit: setFit, srcShow: srcShow, setSrcShow: setSrcShow, pin: pin, setPin: setPin, fwdLast: fwdLast, setFwdLast: setFwdLast, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
+    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, fit: fit, setFit: setFit, subStyle: subStyle, setSubStyle: setSubStyle, srcShow: srcShow, setSrcShow: setSrcShow, pin: pin, setPin: setPin, fwdLast: fwdLast, setFwdLast: setFwdLast, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
 })();

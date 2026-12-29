@@ -4,7 +4,8 @@
  * 几秒；放着这首就把下一首下好，切歌不用等。内存里最多留 3 首（这首、下一首、上一首）。
  * FLAC 电视解不了（<audio>、MP4、MSE 都试过），app 下的时候交给 flac.js 边下边解成 WAV（stage "decode" 是在等它解完）。
  * 别的放起来不报错、一直不走的，12 秒不走就当放不了，3 秒后放下一首。
- * <audio> 不收的（报 error 4）：WAV 读出 PCM、别的（MP3 / M4A…）用 decodeAudioData 整首解开，都改用 Web Audio 放（见 viaWebAudio）。
+ * <audio> 不收的（报 error 4）：WAV 读出 PCM、MP3 切成 20 秒一段边解边放（segPlayer，多长都行）、别的（M4A…）用 decodeAudioData 整首解开，
+ * 都改用 Web Audio 放（见 viaWebAudio）。
  *
  *   var m = Music.create(audio元素, { report, onState(phase, info), load(item, onProgress(got, total, stage), signal) → Promise<Blob> })
  *   m.play(list, i)   从 list 的第 i 首放起，放完一首接下一首
@@ -137,13 +138,165 @@ var Music = (function () {
         });
     }
 
+    /* ---------- MP3 分段解（issue #11，2026-12-29）---------- */
+
+    /* MP3 是一帧帧自己带头的，从哪一帧切开都能单独交给 decodeAudioData。走一遍全部帧头记下位置（99 分钟的二十几万帧，几十毫秒）：
+     * { u8, at: 每帧从哪个字节开始（最后多一个 = 结尾）, n, spf: 每帧几个采样, rate }；不是 MP3、认不准的 null */
+    var BR1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], BR2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+    function parseMp3(ab) {
+        var b = new Uint8Array(ab), p = 0, end = b.length, i;
+        /* 开头的 ID3v2（封面在里面，可能不止一个）；结尾的 ID3v1 */
+        while (p + 10 < end && b[p] === 0x49 && b[p + 1] === 0x44 && b[p + 2] === 0x33) {
+            p += 10 + (b[p + 6] << 21 | b[p + 7] << 14 | b[p + 8] << 7 | b[p + 9]) + (b[p + 5] & 0x10 ? 10 : 0);
+        }
+        if (end > 128 && b[end - 128] === 0x54 && b[end - 127] === 0x41 && b[end - 126] === 0x47) { end -= 128; }
+        /* 这里是不是一帧 Layer III 的头：是就答这一帧多少字节 */
+        function size(q) {
+            if (q + 4 > end || b[q] !== 0xFF || (b[q + 1] & 0xE0) !== 0xE0 || (b[q + 1] & 0x06) !== 0x02) { return 0; }
+            var v = b[q + 1] >> 3 & 3, br = b[q + 2] >> 4, sr = b[q + 2] >> 2 & 3;
+            if (v === 1 || br === 0 || br === 15 || sr === 3) { return 0; }
+            var rate = [44100, 48000, 32000][sr] >> (v === 3 ? 0 : v === 2 ? 1 : 2);
+            return Math.floor((v === 3 ? 144000 * BR1[br] : 72000 * BR2[br]) / rate) + (b[q + 2] >> 1 & 1);
+        }
+        function same(q, r) { return (b[q + 1] & 0xFE) === (b[r + 1] & 0xFE) && (b[q + 2] & 0x0C) === (b[r + 2] & 0x0C); }
+        /* 第一帧：连着四帧都对得上才算（封面、别的格式里撞得上一个假的头） */
+        var first = -1, lim = Math.min(end, p + 262144);
+        for (; p < lim && first < 0; p++) {
+            var q = p, k = 0, s;
+            while (k < 4 && (s = size(q)) && same(p, q)) { q += s; k++; }
+            if (k === 4) { first = p; }
+        }
+        if (first < 0) { return null; }
+        var v1 = (b[first + 1] >> 3 & 3) === 3, rate = [44100, 48000, 32000][b[first + 2] >> 2 & 3] >> (v1 ? 0 : (b[first + 1] >> 3 & 3) === 2 ? 1 : 2);
+        var at = [], last = first;
+        p = first;
+        while (p < end) {
+            var z = size(p);
+            if (z && same(first, p)) {
+                if (p + z > end) { break; }      // 最后半帧不要
+                at.push(p);
+                p = last = p + z;
+            } else { p++; }                      // 中间有坏的：往后找下一帧
+        }
+        /* 第一帧常常是 Xing / Info / VBRI（里面写着时长，没有声音）。留着的话第一段的解码器会照它裁掉开头结尾 */
+        var tag = "";
+        for (i = first + 4; i < first + 44 && i + 4 <= end; i++) {
+            tag = String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+            if (tag === "Xing" || tag === "Info" || tag === "VBRI") { at.shift(); break; }
+        }
+        if (!at.length) { return null; }
+        return { u8: b, at: at, n: at.length, end: last, spf: v1 ? 1152 : 576, rate: rate };
+    }
+
+    /* 解第 a 到 b 帧（不含 b），答一份正好这么长的 AudioBuffer。前面多带几帧：一帧的数据可以放在前面的帧里（bit reservoir，最多 511 字节），
+     * 滤波器也要前一帧的尾巴；后面多带两帧：换采样率时边上的几个采样不准。多出来的裁掉；开头缺数据的那几帧解码器要是干脆没出，
+     * 按少了几帧往前挪。两段的边界按输出的采样取整，首尾相接不多不少。
+     * 换采样率（44100 的歌、48000 的声卡）时从 grid 帧的整数倍开始解：那里正好落在输出的整数采样上，每段换算出来的采样才在同一个格子里，
+     * 不然两段差不到一个采样，接缝上有一点咔声（2026-12-29 和整首解的比出来的） */
+    function gcd(x, y) { while (y) { var t = x % y; x = y; y = t; } return x; }
+    function decodeMp3(ctx, m, a, b) {
+        var pre = a, bytes = 0, post = Math.min(m.n, b + 2);
+        function frameEnd(i) { return i + 1 < m.n ? m.at[i + 1] : m.end; }
+        while (pre > 0 && bytes < 511) { pre--; bytes += Math.max(0, frameEnd(pre) - m.at[pre] - 38); }      // 38 = 帧头、校验、边信息最多这么多
+        pre = Math.max(0, pre - 2);
+        var grid = m.rate / gcd(m.spf * Math.round(ctx.sampleRate), m.rate);      // 44100 → 48000 是 49 帧（1.3 秒），同一个采样率是 1
+        if (grid <= 200) { pre -= pre % grid; }
+        return decodeAudio(ctx, m.u8.slice(m.at[pre], frameEnd(post - 1)).buffer).then(function (buf) {
+            var sr = buf.sampleRate, k = m.spf * sr / m.rate;
+            var len = Math.round(b * k) - Math.round(a * k), lost = Math.max(0, Math.round((post - pre) - buf.length / k));
+            var from = Math.round(a * k) - Math.round((pre + lost) * k);
+            var out = ctx.createBuffer(buf.numberOfChannels, len, sr);
+            for (var c = 0; c < buf.numberOfChannels; c++) {
+                var src = buf.getChannelData(c), dst = out.getChannelData(c), f = Math.max(0, from);
+                dst.set(src.subarray(f, Math.min(src.length, from + len)), f - from);
+            }
+            return out;
+        });
+    }
+
+    /* 边解边放：SEG 秒一段，手里总有 AHEAD 秒；开头和跳转之后第一段短一点，出声快（Tizen 6.0 上解码大约是播放的 11 倍快，12-24 日志）。
+     * 接口和 pcmPlayer 一样，play() 等第一段解好。时间按正在响的那一段算：解得慢断了一下，时间也停着、不往前跑。
+     * 中间一段解不开：空着跳过去；连着 3 段都解不开才 onFail */
+    function segPlayer(ctx, m, onEnd, onFail, report) {
+        var SEG = 20, FIRST = 6, AHEAD = 30, fps = m.rate / m.spf, dur = m.n / fps;
+        var segs = [], next = 0, nextAt = 0, gen = 0, busy = false, bad = 0, soon = true, hold = 0, paused = false, done = false, timer = 0, started = false;
+        function time() {
+            var now = ctx.currentTime, t = hold;
+            for (var i = 0; i < segs.length; i++) {
+                if (now >= segs[i].at) { t = segs[i].pos + Math.min(segs[i].len, now - segs[i].at); }
+            }
+            return Math.min(dur, t);
+        }
+        function pump() {
+            if (done) { return Promise.resolve(); }
+            var now = ctx.currentTime;
+            while (segs.length > 1 && segs[1].at <= now) { segs.shift(); }
+            if (next >= m.n) {
+                if (!busy && !paused && now >= nextAt) { done = true; clearInterval(timer); onEnd(); }
+                return Promise.resolve();
+            }
+            if (busy || (segs.length && nextAt - now > AHEAD)) { return Promise.resolve(); }
+            var my = gen, a = next, b = Math.min(m.n, a + Math.ceil((soon ? FIRST : SEG) * fps));
+            if (m.n - b < fps) { b = m.n; }      // 剩不到一秒的并进来
+            busy = true;
+            return decodeMp3(ctx, m, a, b).then(function (buf) {
+                if (my !== gen || done) { return; }
+                bad = 0;
+                var s = ctx.createBufferSource(), at = Math.max(nextAt, ctx.currentTime + 0.05);
+                if (segs.length && at > nextAt) { report("MP3 分段：解得慢了，断了 " + Math.round((at - nextAt) * 1000) + "ms（" + (a / fps).toFixed(1) + " 秒处）"); }
+                s.buffer = buf;
+                s.connect(ctx.destination);
+                s.start(at);
+                segs.push({ src: s, at: at, pos: a / fps, len: buf.duration });
+                nextAt = at + buf.duration;
+            }, function (e) {
+                if (my !== gen || done) { return; }
+                report("MP3 分段：" + (a / fps).toFixed(1) + " 秒起的一段解不开：" + errStr(e));
+                if (!started || ++bad >= 3) { throw e; }
+                nextAt = Math.max(nextAt, ctx.currentTime + 0.05) + (b - a) / fps;
+            }).then(function () {
+                if (my !== gen) { return; }
+                busy = false; soon = false; next = b;
+            });
+        }
+        function tick() { pump().catch(function (e) { if (!done) { api.stop(); onFail(e); } }); }
+        function stopAll() { segs.forEach(function (x) { try { x.src.stop(); } catch (e) {} }); segs = []; }
+        var api = {
+            duration: dur,
+            time: time,
+            paused: function () { return paused; },
+            play: function () {
+                paused = false;
+                return (ctx.resume ? ctx.resume() : Promise.resolve()).then(function () {
+                    return started ? null : pump();
+                }).then(function () {
+                    if (done) { return; }
+                    started = true;
+                    clearInterval(timer);
+                    timer = setInterval(tick, 250);
+                });
+            },
+            pause: function () { hold = time(); paused = true; if (ctx.suspend) { ctx.suspend(); } },
+            seek: function (sec) {
+                gen++;
+                stopAll();
+                next = Math.max(0, Math.min(m.n - 1, Math.floor(sec * fps)));
+                hold = next / fps;
+                nextAt = 0; bad = 0; busy = false; soon = true; done = false;
+                if (started) { tick(); }
+            },
+            stop: function () { done = true; gen++; clearInterval(timer); stopAll(); closeCtx(ctx); }
+        };
+        return api;
+    }
+
     /* 自测（deploy.sh --music）：让 <audio> 假装不收某几种（"wav" = FLAC 解出来的那种），走 Web Audio 那条路 */
     var fakeReject = {};
 
     function create(audio, o) {
         var R = function (s) { if (o.report) { o.report(s); } };
         var list = [], idx = -1, token = 0, cache = {}, order = [], fails = 0, watch = 0, skip = 0, pre = 0;
-        var wav = null;      // 这一首走的 Web Audio（pcmPlayer / bufPlayer）；null 是 <audio>
+        var wav = null;      // 这一首走的 Web Audio（pcmPlayer / segPlayer / bufPlayer）；null 是 <audio>
         function dropWav() { if (wav) { wav.stop(); wav = null; } }
 
         function mimeOf(it) { return it.mime || MIME[it.ext] || "audio/mpeg"; }
@@ -232,6 +385,8 @@ var Music = (function () {
          * - 别的（MP3、M4A…）：Tizen 10 上 <audio> 对每一首 MP3 / M4A 都是 DECODER_ERROR_NOT_SUPPORTED，Tizen 6.0 上 MP3 是 Format error，
          *   同一首在 Tizen 9 上放得了（11 月诊断日志）。decodeAudioData 是浏览器自己的软件解码，不走电视的播放器：整首解成 AudioBuffer，
          *   bufPlayer 放。太长的不解（DECODE_MAX_SEC，内存）。解不解得开、用了多久，成没成都记一行。
+         * - MP3 先走 segPlayer（issue #11，2026-12-29：99 分钟的 MP3 整首解要 2 GB）：一段段解，多长都行；6 分钟的歌整首解要 32 秒才出声
+         *   （Tizen 6.0），分段一两秒。帧头认不出来、第一段就解不开的，照旧整首解。
          * - 真的 .wav 文件（2026-12-20）：先照 FLAC 解出来的那样读 16 位 PCM（不用解码，马上放）。以前它走 decodeAudioData：12-18 96BY-Q3Z7（Tizen 5.5）
          *   一首 55MB 的 WAV 解了 60 秒才出声。读不出（24 位、浮点）的才交给 decodeAudioData */
         function viaWebAudio(my, it, url, why) {
@@ -240,17 +395,36 @@ var Music = (function () {
             var t0 = performance.now(), Ctx = window.AudioContext || window.webkitAudioContext;
             var fmt = isWav ? "WAV" : String(it.ext || it.mime || "?").toUpperCase();
             if (!Ctx) { fail(my, why + "；" + tx("这台电视也没有 Web Audio")); return; }
-            if (!isWav) {
+            var whole = "";      // 分段解不成、改成整首解的原因
+            /* 整首解：太长就说清楚、答 false */
+            function fits() {
                 /* 解出来多大：时长 × 采样率 × 2 声道 × 4 字节。Telegram 没给时长的按 128kbps 估 */
                 var sec = it.duration || (it.size ? it.size / 16000 : 0);
                 if (sec > DECODE_MAX_SEC) {
                     R("<audio> 不收这首 " + fmt + "（" + why + "），" + Math.round(sec / 60) + " 分钟太长，不用 Web Audio 解（解出来要 " + Math.round(sec * 48000 * 8 / 1048576) + " MB 上下）");
                     fail(my, tx("这台电视放不了这首 {0}；改用软件解码只能放 {1} 分钟以内的，这首 {2} 分钟", fmt, DECODE_MAX_SEC / 60, Math.round(sec / 60)), true);
-                    return;
+                    return false;
                 }
-                o.onState("loading", { got: 0, total: 0, stage: "webaudio" });
+                return true;
             }
+            if (!isWav) { o.onState("loading", { got: 0, total: 0, stage: "webaudio" }); }
             var ctx = null, ab = 0;
+            function segments(buf) {
+                var m = isWav ? null : parseMp3(buf);
+                if (!m) { return Promise.resolve(""); }
+                var c2 = new Ctx(), parsed = Math.round(performance.now() - t0);
+                var p = segPlayer(c2, m, function () { if (my === token) { ended(); } }, function (e) { fail(my, tx("Web Audio 也放不了：{0}", errStr(e))); }, R);
+                dropWav();
+                wav = p;
+                return p.play().then(function () {
+                    return "MP3 分段解，" + m.n + " 帧 " + m.rate + "Hz，认帧 " + parsed + "ms，第一段 " + Math.round(performance.now() - t0 - parsed) + "ms";
+                }, function (e) {
+                    p.stop();
+                    if (wav === p) { wav = null; }
+                    whole = "分段解不成（" + errStr(e) + "），整首解，";
+                    return "";
+                });
+            }
             fetch(url).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
                 if (my !== token) { return; }
                 ab = buf.byteLength;
@@ -268,20 +442,26 @@ var Music = (function () {
                     if (sec2 > DECODE_MAX_SEC) { throw new Error(tx("这台电视放不了这首 {0}；改用软件解码只能放 {1} 分钟以内的，这首 {2} 分钟", fmt, DECODE_MAX_SEC / 60, Math.round(sec2 / 60))); }
                     wavNote = "不是 16 位 PCM，";
                 }
-                ctx = new Ctx();
-                return decodeAudio(ctx, buf).then(function (ab2) {
-                    if (my !== token) { closeCtx(ctx); return; }
-                    dropWav();
-                    wav = bufPlayer(ctx, ab2, function () { if (my === token) { ended(); } });
-                    return wavNote + "decodeAudioData " + Math.round(performance.now() - t0) + "ms，" + ab2.numberOfChannels + " 声道 " + ab2.sampleRate + "Hz，解出来 " +
-                        Math.round(ab2.length * ab2.numberOfChannels * 4 / 1048576) + " MB";
+                return segments(buf).then(function (how) {
+                    if (how || my !== token || (!isWav && !fits())) { return how; }
+                    wavNote += whole;
+                    ctx = new Ctx();
+                    return decodeAudio(ctx, buf).then(function (ab2) {
+                        if (my !== token) { closeCtx(ctx); return; }
+                        dropWav();
+                        wav = bufPlayer(ctx, ab2, function () { if (my === token) { ended(); } });
+                        return wavNote + "decodeAudioData " + Math.round(performance.now() - t0) + "ms，" + ab2.numberOfChannels + " 声道 " + ab2.sampleRate + "Hz，解出来 " +
+                            Math.round(ab2.length * ab2.numberOfChannels * 4 / 1048576) + " MB";
+                    });
                 });
             }).then(function (how) {
                 if (my !== token || !how || !wav) { return; }
-                return wav.play().then(function () {
-                    if (my !== token) { return; }
+                /* 分段的已经在放了；解第一段的时候按了暂停的别又放起来 */
+                return (/^MP3 分段/.test(how) ? Promise.resolve() : wav.play()).then(function () {
+                    if (my !== token || !wav) { return; }
                     R("<audio> 不收这首 " + fmt + "（" + why + "），改用 Web Audio 放起来了：" + how + "，" + Math.round(wav.duration) + " 秒（" + mb(ab) + "）");
                     playing();
+                    if (wav.paused()) { o.onState("paused"); }
                 });
             }).catch(function (e) {
                 if (my !== token) { return; }
@@ -373,5 +553,5 @@ var Music = (function () {
         return api;
     }
 
-    return { create: create, test: { reject: function (kinds) { fakeReject = {}; (kinds || []).forEach(function (k) { fakeReject[k] = true; }); } } };
+    return { create: create, test: { parseMp3: parseMp3, decodeMp3: decodeMp3, reject: function (kinds) { fakeReject = {}; (kinds || []).forEach(function (k) { fakeReject[k] = true; }); } } };
 })();

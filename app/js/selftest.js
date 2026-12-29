@@ -758,11 +758,14 @@
                           [q1.time, q2.time, q3.time, b3, m().time].map(function (x) { return x.toFixed(1); }).join(" → "));
                 }
             }
-            /* 太长的不解（内存）：说清楚、不当出事 */
-            var long = Object.assign({}, list[0], { key: "selftest:mulong", duration: 20 * 60 });
+            /* 长的 MP3 分段解，多长都放（issue #11）；别的（M4A）太长的不解（内存）：说清楚、不当出事 */
+            window.__app.playMusic([Object.assign({}, list[0], { key: "selftest:mulongmp3", duration: 99 * 60 })], 0);
+            ok = await until(function () { return m().time > 1 && !m().paused ? true : null; }, 30000);
+            check("音乐：写着 99 分钟的 MP3 <audio> 不收时分段解、放起来", !!ok, "状态「" + txt("mu-state") + "」");
+            var long = Object.assign({}, list[2], { key: "selftest:mulong", duration: 20 * 60 });
             window.__app.playMusic([long], 0);
             said = await until(function () { return /8/.test(txt("mu-state")) && /20/.test(txt("mu-state")) ? true : null; }, 15000);
-            check("音乐：20 分钟的 MP3 <audio> 不收时说太长、不解", !!said, "状态「" + txt("mu-state") + "」");
+            check("音乐：20 分钟的 M4A <audio> 不收时说太长、不解", !!said, "状态「" + txt("mu-state") + "」");
         } finally {
             Music.test.reject([]);
             window.__app.stopMusic();

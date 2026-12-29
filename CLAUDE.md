@@ -50,6 +50,7 @@ test/check-frag.mjs frag.js 离线校验（测试片 test/media/frag/，生成�
 test/check-mkv.mjs  mkv.js 离线校验（测试片 test/media/mkv/，生成命令在文件头；要 ffmpeg + mkvtoolnix）
 test/check-flac.mjs flac.js 离线校验（13 种 FLAC，PCM 和 ffmpeg 逐字节比）
 test/legacy-bigint.mjs  build/legacy/jsbi-bigint.js 对着原生 BigInt 随机对拍（deploy / release 卡着）
+test/check-mp3.mjs  music.js 的 MP3 分段解（和整首解的逐采样比，再真的放一部 99 分钟的）
 test/check-subs.mjs subs.js 校验（编码、格式、tx3g、MKV 块；PGS 和 ffmpeg 的渲染逐像素比）
 test/i18n.mjs     界面每句话都有英文、占位符对得上；app.js 里往屏幕上写的地方没有漏套 T
 test/peer-clash.mjs  会话库里存着的人和新来的撞了（唯一索引）：真的 mtcute IdbStorage + 真的 tg.js，清缓存、会话不丢
@@ -80,6 +81,7 @@ node test/check-mkv.mjs test/media/mkv/*.mkv test/media/mkv/*.webm   # 改 mkv.j
 node test/check-flac.mjs                         # 改 flac.js 之后
 node test/check-ts.mjs test/media/ts/*           # 改 ts.js（或 mkv.js 导出给它的那几个函数）之后
 node test/check-frag.mjs test/media/frag/*.mp4   # 改 frag.js（或 mp4.js 的 parseMoov / rd）之后
+node test/check-mp3.mjs                          # 改 music.js 的 parseMp3 / decodeMp3 / segPlayer 之后
 node test/check-subs.mjs                         # 改 subs.js 之后
 node test/i18n.mjs                               # 改了界面上的字之后
 node test/compat.mjs                             # 改 build/src/compat.js 之后（deploy 也跑）
@@ -110,7 +112,7 @@ TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # 醒来时换上下�
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # 读别人电视传上来的（--device 编号 / <id>）
 zsh tools/release.sh                             # 发布包 → dist/telegram-tizen-<版本>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1 / &flood=N）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / ?freezefatal= / ?prepause=1 / ?seekjank=（配 LAT=1500）/ ?nostart=1 / n_nomoov.mp4 / p_gap1s.mp4 / o_opus441.mp4 / z_zerohead.mkv，见 player.html 头）
-node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / show / live / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone / pin / hide 只在单跑时走（会改账号 / 改勾选），UILANG=en 英文界面）
+node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / substyle / show / live / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone / pin / hide 只在单跑时走（会改账号 / 改勾选），UILANG=en 英文界面）
 ```
 **自测构建（--diag / --loginexpiry / --samples / --music / --forward / --fit / --live / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
@@ -155,12 +157,14 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   12-13 HA8P 那种计时器照跑、数据在的停住；issue #10 起初当成这个，其实是上面的内存）；停了 3 秒先记一行、存日志、标上「画面停住了」。→ [docs/播放引擎.md](docs/播放引擎.md)
 - **电视解不了的音频**：DTS、TrueHD、ALAC，还有**嘴上说认的 FLAC**（MSE、`<audio>` 都不解）。视频里的 FLAC 音轨当放不了；
   音乐里的 FLAC 用 flac.js 软件解成 WAV（`<audio>` 不收的大 WAV 改用 Web Audio 放，`pcmPlayer`；真的 .wav 文件也先读 PCM，12-20）；音乐里的 ALAC 下的时候看 moov 认出来、说清楚、跳下一首。
-  **Tizen 10 / 6.0 / 5.5 有的 `<audio>` 连 MP3 / M4A 都不收**（error 4）：改用 `decodeAudioData` 整首解开、Web Audio 放（`bufPlayer`），8 分钟以上不解（内存）。→ [docs/音乐.md](docs/音乐.md)
+  **Tizen 10 / 6.0 / 5.5 有的 `<audio>` 连 MP3 / M4A 都不收**（error 4）：改用 `decodeAudioData`、Web Audio 放：MP3 切成 20 秒一段边解边放（`segPlayer`，多长都行，issue #11），
+  别的整首解开（`bufPlayer`），8 分钟以上不解（内存）。→ [docs/音乐.md](docs/音乐.md)
 - **`video.src`（三星自己的播放器）放网上的 MP4 不可靠**：网页链接里的 MP4 走播放引擎（`Web.httpSource`）。音频做成 blob 给 `<audio>` 是好的。
   → [docs/网页链接.md](docs/网页链接.md)
 - **遥控器**：长按确认 650ms 开菜单，按住时的自动重复不算新的一下；在卡片上按确认进播放器 / 音乐画面，那一下的重复和松开也落在里面，
   等松开过一次才认确认键（`S.enterArmed`）。菜单最上面是**播放速度**（0.5–2 倍，左右键调；所有片子共用、每个账号记一份、重开还是它，issue #7），
   下面一行**画面**（原样 / 放大铺满 / 拉伸，同样共用、记住；放大铺满 = `<video>` 的框按比例摆大居中、`fill`，字幕不动，issue #14）；
+  字幕开着时有「字幕样式…」一页（大小 / 位置 / 颜色 / 背景，共用、记住；图形字幕不归它管，issue #12）；
   **倍速下页面冻住（在前台、计时器 5 秒以上没跑）这部片子改回 1 倍**、说一声，存的不动、下一部照旧（`freezeAtRate`，issue #9）。
   **红键 / Extra（四色点那颗）转发**（网格、播放器、放歌时，菜单最后一行也是；列收藏夹和能发的群 / 频道，私聊不列；按确认之后吞掉确认键直到松开，issue #8）。
   **CSS 滤镜在电视上很贵**，模糊用小图拉伸。**设置第一项「来源栏显示哪些」**（issue #14，每个账号一份）：去掉勾的不在来源栏、搜索结果、

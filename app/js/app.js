@@ -2136,7 +2136,7 @@
      * on = 正在显示的（"" 关，"s:3" 片子里的，"f:文件名" 群里的文件） */
     S.subR = null;
     function resetSubs(it) {
-        if (!S.subR && window.Subs) { S.subR = Subs.renderer($("sub"), $("subtop"), $("subpic")); }
+        if (!S.subR && window.Subs) { S.subR = Subs.renderer($("sub").firstChild, $("subtop").firstChild, $("subpic")); }
         S.subs = { it: it, emb: {}, embList: [], files: [], fileTracks: {}, on: "", gotTracks: false, gotFiles: false, decided: false,
                    off: Store.getPrefs(it.fileKey).off || 0 };
         S.tracks = null;
@@ -2230,6 +2230,17 @@
                 Diag.incident("字幕文件下不下来：" + errStr(e));
             }
         });
+    }
+    /* 字幕时间一下 0.1 秒（issue #12，1.4.4 以前是 0.5）；按住不放（自动重复，中间没松开）越来越快：0.1 → 0.5 → 1 秒 */
+    var offHold = { k: 0, n: 0 };
+    document.addEventListener("keyup", function () { offHold.k = 0; });
+    function offStep(k) {
+        /* 有的遥控器可能丢掉松开那一下：隔了半秒以上也算新的一下 */
+        var now = Date.now();
+        if (offHold.k !== k || now - offHold.at > 500) { offHold = { k: k, n: 0 }; }
+        offHold.at = now;
+        offHold.n++;
+        return offHold.n > 20 ? 1 : offHold.n > 6 ? 0.5 : 0.1;
     }
     function setSubOffset(d) {
         var ss = S.subs;
@@ -2522,6 +2533,84 @@
         R("画面 " + fitText(old) + " → " + fitText(S.fit) + "（片子 " + video.videoWidth + "x" + video.videoHeight + "）");
     }
 
+    /* ---------- 字幕样式（issue #12，2026-12-29）---------- */
+
+    /* 菜单里「字幕样式…」进去的一页：大小、位置、颜色、背景，左右键换，后面的字幕跟着变（这一刻没有对白就放一句示例）。所有片子共用、
+     * 每个账号一份（同播放速度）。第一个数组是能选的值，d 是默认。位置 = 离屏幕底边百分之几。图形字幕（PGS）是图片，不归它管 */
+    var STYLES = {
+        size: { v: [75, 100, 125, 150, 175], d: 100 },
+        pos: { v: [2, 6, 10, 15, 20, 25, 30], d: 6 },
+        color: { v: ["white", "yellow", "grey"], d: "white" },
+        bg: { v: ["none", "half", "black"], d: "none" }
+    };
+    var SUB_COLOR = { white: "#fff", yellow: "#ffe14d", grey: "#b4b4b4" };
+    var SUB_BG = { none: "transparent", half: "rgba(0, 0, 0, 0.55)", black: "#000" };
+    S.subStyle = {};
+    (function () {
+        var saved = Store.subStyle();
+        Object.keys(STYLES).forEach(function (n) { S.subStyle[n] = STYLES[n].v.indexOf(saved[n]) >= 0 ? saved[n] : STYLES[n].d; });
+    })();
+    function styleText(n) {
+        var v = S.subStyle[n];
+        if (n === "size" || n === "pos") { return v + "%"; }
+        if (n === "color") { return v === "yellow" ? T("黄色") : v === "grey" ? T("灰色（暗房间里不刺眼）") : T("白色"); }
+        return v === "half" ? T("半透明黑") : v === "black" ? T("纯黑") : T("无");
+    }
+    function applySubStyle() {
+        var s = S.subStyle, st = $("player").style, bottom = Math.floor(1080 * s.pos / 100);
+        st.setProperty("--sub-size", Math.round(54 * s.size / 100) + "px");
+        st.setProperty("--subtop-size", Math.round(46 * s.size / 100) + "px");
+        st.setProperty("--sub-bottom", bottom + "px");
+        st.setProperty("--sub-bottom-ov", Math.max(280, bottom) + "px");      // 浮层出来时至少抬到它上面
+        st.setProperty("--sub-color", SUB_COLOR[s.color]);
+        st.setProperty("--sub-bg", SUB_BG[s.bg]);
+        $("player").classList.toggle("subbg", s.bg !== "none");
+    }
+    applySubStyle();
+    function stepStyle(n, dir) {
+        var i = STYLES[n].v.indexOf(S.subStyle[n]) + dir;
+        if (i < 0 || i >= STYLES[n].v.length) { return; }
+        S.subStyle[n] = STYLES[n].v[i];
+        Store.setSubStyle(S.subStyle);
+        applySubStyle();
+        R("字幕样式 " + n + " → " + S.subStyle[n]);
+    }
+    function resetStyle() {
+        Object.keys(STYLES).forEach(function (n) { S.subStyle[n] = STYLES[n].d; });
+        Store.setSubStyle(S.subStyle);
+        applySubStyle();
+        R("字幕样式：恢复默认");
+    }
+    function styleRows() {
+        var rows = [], add = function (h, n) { rows.push({ h: h }); rows.push({ label: "← " + styleText(n) + " →", style: n, act: closeStyle }); };
+        add(T("字幕大小"), "size");
+        add(T("字幕位置（离屏幕底边）"), "pos");
+        add(T("字幕颜色"), "color");
+        add(T("字幕背景"), "bg");
+        rows.push({ h: " " });      // 空一行；不能是空串，会被当成能选的行
+        rows.push({ label: T("恢复默认"), act: function () { resetStyle(); S.menu.rows = styleRows(); drawMenu(); } });
+        return rows;
+    }
+    function openStyle() {
+        S.okSwallow = true;      // 这一下按住的自动重复不能在新的一页里又按确认
+        S.menu = { rows: styleRows(), focus: 1, page: "style" };
+        $("player").classList.add("substyle");
+        S.subR.sample(T("字幕会是这个样子"));
+        drawMenu();
+    }
+    /* 回到菜单，光标停在「字幕样式…」上 */
+    function closeStyle() {
+        S.okSwallow = true;
+        styleOff();
+        var r = menuRows();
+        S.menu = { rows: r, focus: Math.max(1, r.findIndex(function (x) { return x.toStyle; })) };
+        drawMenu();
+    }
+    function styleOff() {
+        $("player").classList.remove("substyle");
+        if (S.subR) { S.subR.sample(""); }
+    }
+
     /* ---------- 菜单（播放时长按确认键）---------- */
 
     S.menu = null;
@@ -2551,6 +2640,8 @@
             rows.push({ label: ss.gotFiles ? T("没有找到字幕") : T("正在找群里的字幕文件…"), dis: true });
         }
         if (ss.on) {
+            var pic = !!ss.emb[ss.on] && ss.emb[ss.on].track.kind === "image";
+            rows.push(pic ? { label: T("字幕样式（图形字幕改不了）"), dis: true } : { label: T("字幕样式…"), toStyle: true, act: openStyle });
             rows.push({ h: T("字幕时间（和对白对不上时调）") });
             rows.push({ label: ss.off > 0 ? T("← 推迟 {0} 秒 →", ss.off.toFixed(1)) : ss.off < 0 ? T("← 提前 {0} 秒 →", (-ss.off).toFixed(1)) : T("← 不调 0.0 秒 →"), adjust: true });
         }
@@ -2585,7 +2676,7 @@
         drawMenu();
         $("toast").style.display = "none";      // 提示条在上方正中，会压在菜单的标题上
     }
-    function closeMenu() { S.menu = null; $("menu").classList.remove("on"); }
+    function closeMenu() { S.menu = null; styleOff(); $("menu").classList.remove("on"); }
     function drawMenu() {
         var m = S.menu, html = "";
         m.rows.forEach(function (x, i) {
@@ -2593,12 +2684,13 @@
             html += "<div class='mi" + (x.dis ? " dis" : "") + (i === m.focus ? " focus" : "") + "' id='mi" + i + "'><span class='ck'>" + (x.ck ? "✓" : "") + "</span>" + esc(x.label) + "</div>";
         });
         $("menu-list").innerHTML = html;
+        $("menu-foot").textContent = m.page === "style" ? T("↑↓ 选 · ←→ 调 · 返回 上一页") : T("↑↓ 选 · 确认 · ←→ 调速度、画面、字幕时间 · 返回 关掉");
         var el = $("mi" + m.focus), y = el ? el.offsetTop : 0;
         $("menu-list").style.transform = "translateY(" + (-Math.max(0, y - 700)) + "px)";
     }
     function menuKey(k) {
         var m = S.menu, r = m.rows, i;
-        if (k === 10009) { closeMenu(); return; }
+        if (k === 10009) { if (m.page === "style") { closeStyle(); } else { closeMenu(); } return; }
         if (k === 38 || k === 40) {
             for (i = m.focus + (k === 40 ? 1 : -1); i >= 0 && i < r.length; i += (k === 40 ? 1 : -1)) {
                 if (!r[i].h && !r[i].dis) { m.focus = i; break; }
@@ -2608,7 +2700,8 @@
         }
         var x = r[m.focus];
         if (!x) { return; }
-        if (x.adjust && (k === 37 || k === 39)) { setSubOffset(k === 39 ? 0.5 : -0.5); m.rows = menuRows(); drawMenu(); return; }
+        if (x.adjust && (k === 37 || k === 39)) { setSubOffset(k === 39 ? offStep(k) : -offStep(k)); m.rows = menuRows(); drawMenu(); return; }
+        if (x.style && (k === 37 || k === 39)) { stepStyle(x.style, k === 39 ? 1 : -1); m.rows = styleRows(); drawMenu(); return; }
         if (x.speed && (k === 37 || k === 39)) { stepRate(k === 39 ? 1 : -1); m.rows = menuRows(); drawMenu(); return; }
         if (x.fit && (k === 37 || k === 39)) { stepFit(k === 39 ? 1 : -1); m.rows = menuRows(); drawMenu(); return; }
         if (k === 13 && x.act) { x.act(); }
@@ -3062,6 +3155,7 @@
                      fwdDone: function () { return S.fwdDone || null; }, fwdKeys: function () { return FWD_KEYS; },
                      fit: function () { return { fit: S.fit, how: S.zoomHow, style: video.style.cssText, vw: video.videoWidth, vh: video.videoHeight }; },
                      fitTo: function (f, how) { S.fit = f; S.zoomHow = how || "box"; applyFit(); },        // 不存，只给 --fit 换着看
+                     subs: function () { return S.subs; },        // ui-emu.mjs
                      fitReset: function () { S.fit = Store.fit(); S.zoomHow = "box"; applyFit(); },
                      openShow: openShow, showRows: function () { return S.showPick ? S.showPick.rows.length : -1; },
                      /* --live：开一个来源、看网格 */

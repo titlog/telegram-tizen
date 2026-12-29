@@ -86,7 +86,9 @@ your phone down once the message is sent.
   post in are listed, and the one you used last is selected. The hold-OK menu has it too. Videos from a group or
   channel that restricts forwarding can't be forwarded.
 - **Audio tracks and subtitles.** Hold OK while a video plays to open a menu: switch audio tracks (dubs, original,
-  commentary), turn subtitles on, or shift their timing in 0.5 s steps. Subtitles can come from inside the file
+  commentary), turn subtitles on, shift their timing in 0.1 s steps (hold the button to go faster), or open Subtitle style
+  to change their size, position, color and background, kept for every video (image subtitles keep their own look).
+  Subtitles can come from inside the file
   (mov_text in MP4; SRT, ASS and PGS image subtitles in MKV) or from an `.srt` / `.ass` / `.vtt` file posted in
   the same group — it matches the file to the video by name and posting time, and detects UTF-8, UTF-16, GBK and
   Big5. Your choice is remembered per video.
@@ -133,7 +135,7 @@ part inside the brackets as the title.
 | Grid | Red (or the four-dots button) | forward the video to Saved Messages, a group or a channel |
 | Grid | Back, twice | quit |
 | Player | OK, or Play/Pause | pause / resume |
-| Player | **hold OK** (about 1 s) | menu: playback speed, picture size, audio track, subtitles, subtitle timing, quality, next episode, forward |
+| Player | **hold OK** (about 1 s) | menu: playback speed, picture size, audio track, subtitles, subtitle style and timing, quality, next episode, forward |
 | Player | Red (or the four-dots button) | forward this video |
 | Player | Left / Right | −/+ 15 s; keep holding and the steps grow to 30 s, 1 min, 2 min, 5 min |
 | Player | Up / Down, or Fast-forward / Rewind | +/− 1 min; holding grows to 2, 5, 10, 15 min |
@@ -282,6 +284,7 @@ mkvtoolnix for the MKV set), with the commands at the top of each script:
 | `check-ts.mjs` | MPEG-TS parser frame by frame against ffprobe: H.264 / HEVC, five audio formats, M2TS, timestamp wrap-around |
 | `check-subs.mjs` | subtitle encodings and formats; PGS rendering compared pixel by pixel with ffmpeg |
 | `check-flac.mjs` | the FLAC decoder, byte for byte against ffmpeg |
+| `check-mp3.mjs` | MP3 decoded in segments, sample by sample against decoding the whole file |
 | `legacy-bigint.mjs` | the big-number code of the Tizen 5.0 build, against native BigInt |
 | `i18n.mjs` | every interface string has English, Spanish and Portuguese translations |
 | `apikey.mjs` | where the API ID comes from, and the screen for entering one |
