@@ -548,6 +548,7 @@
                 check("合集里第一部解析得出来", r1.type === "mp4", Math.round(r1.ms) + "ms，" + r1.how);
             } catch (e) { check("archive.org 合集当列表", false, e.message); }
             await localPlay("g_qt_wave.mov", "QuickTime 写法的声音条目（mp4a 在 wave 里）放起来", { pause: true });
+            await localPlay("q_qt_tail.mov", "QuickTime 写法的视频条目（末尾补 4 个 0）放起来");
             await localPlay("h_opus_chmismatch.mp4", "Opus 条目的声道数和 dOps 对不上的放起来");
             await localPlay("l_frag.mp4", "分段 MP4（fragmented）整份读进来放起来");
             /* 标着 video/mp4 的 MPEG-TS（11 月 50 台电视里 7 台，以前说「这个应用放不了这种格式」）：11-29 起 ts.js 放。

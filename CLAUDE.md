@@ -102,7 +102,7 @@ zsh tools/deploy.sh --samples                    # README「拿什么试」那�
                                                  # 12-18 加的：播放速度（菜单里调、量播放头走多快、跳转之后还在、换一部片子记着、调回 1 倍），
                                                  # 12-20 加的：输入采样率 44100 的 Opus 带声音放、moov 在开头视频晚 1 秒、没声音轨的画面超出电视、出画面之前按了暂停、
                                                  # 往后跳两次不算卡顿、放着的时候冻过之后解码出错原样重开、2 倍时页面冻住改回 1 倍、画面停住（数据都在）换新的播放器重开，
-                                                 # 12-22 加的：开头全是 0 的文件说清楚坏了（60 步，约 9 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
+                                                 # 12-22 加的：开头全是 0 的文件说清楚坏了；12-29 加的：视频条目末尾补 4 个 0 的 .mov（61 步，约 9 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --fit                        # 画面（issue #14）：21:9 / 4:3 测试片各换五种画面、每种 10 秒，按遥控器确认才开始，要人在电视前看；顺带打开「来源栏显示哪些」；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --live                       # 开着的来源跟着 Telegram 变（issue #15）：收藏夹里定时 30 秒转进一部，到点 Telegram 推过来、网格自己多出来，再删掉（6 步，1–3 分钟）
 zsh tools/deploy.sh --forward                    # 转发在真账号上走一遍：红键列表、返回取消、转进收藏夹、收藏夹在来源里、再删掉、放片子时按（10 步，1 分钟）
@@ -134,7 +134,7 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   丢前导帧时关键帧的时长要撑过去，不然 MSE 丢到下一个关键帧）。**跳转后起点还没定（needStart）时下载从跳转目标算前方**（`playhead()`；1.2.16 以前
   TS、没有 Cues 的 MKV 往后跳超过 60 秒一个字节都不读）。H.264 隔行的在 moov 那行写「隔行（PAFF / MBAFF）」。**声音条目进 init 段前改成 ISO 写法**（QuickTime 的 `wave`、Opus 声道数和 `dOps` 对不上，电视的解析器都拒，`isoAudio()`）；
   **Opus 的 dOps 里输入采样率一律写 48000**（Chromium 要它和条目一样，不然「Opus AudioSampleEntry sample rate mismatches…」整段拒收；MKV 的 `opusEntry` 也是，12-20）；
-  视频条目去掉 QuickTime 的 `fiel` / `chrm` 和 `clap`（`isoVideo()`，没证实是 Tizen 5.5 / 8 拒 init 段的原因）。**标成 MP4 的 MPEG-TS** 说清楚、不当出事（不放）。
+  视频条目去掉 QuickTime 的 `fiel` / `chrm` / `clap`，**和条目末尾补的那 4 个 0**（`isoVideo()`；12-29 在 Tizen 9 上证实：末尾多几个字节就整段拒收，和 `colr` 无关；声音条目一样）。**标成 MP4 的 MPEG-TS** 说清楚、不当出事（不放）。
   **出画面前解码出错、又没有转好的清晰度：不带声音再开一次**（`tryMute`，11-30）：放出来了 = 声音的问题，没声音放、说一声、记进偏好（`noAudio`）、当出事传一次；
   还是不行 = 画面的问题，照常报错。moov 那行带 AAC 的 ASC 字节（24kHz 的是不是 HE-AAC 还没证实）。
   **下载停了、重开也没字节不再无限重开**：`stalled` 一级级升（重开 → 重取消息 → mtcute `recreateDc` 重建那个 DC → 放弃并说清楚），记文件 / 主连接各在哪个 DC；

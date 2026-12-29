@@ -12,6 +12,8 @@
  *   12-19 8YGN-VDFS（Tizen 8）一部这样的片子：视频从 1.001 秒、音频从 0，播放头停在 0、90 秒没画面（player.js 的 cleared）。
  * - test/media/z_zerohead.mkv（2026-12-22）：一部 30 秒的 MKV，开头 600KB 改成 0（像没下完的种子文件发上来的）。12-21 PTZ8-66V9（Tizen 10）
  *   一部 139MB 的 .mkv 开头全是 0，以前说「No moov: the media data runs to the end of the file」；要说「这个文件坏了」、不当出事。 */
+/* - test/media/q_qt_tail.mov、q_qt_tail_a.mov（2026-12-29）：苹果写法的 .mov —— avc1 条目（后一份是 mp4a 条目）的子盒子后面补 4 个 0。
+ *   Chromium 的解析器读到它就整段拒收（12-20、12-23 两台 Tizen 9 上 avc1[avcC,colr(nclc)] 的 init 段进不去），mp4.js 要去掉。 */
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -99,4 +101,29 @@ ff(['-f', 'lavfi', '-i', 'testsrc=duration=30:size=1280x720:rate=25', '-f', 'lav
 const z = fs.readFileSync(M + 'z_zerohead.mkv');
 z.fill(0, 0, 600 * 1024);
 fs.writeFileSync(M + 'z_zerohead.mkv', z);
-console.log('写好了 test/media/i_hevc_clap.mov、j_aac96k.mp4、o_opus441.mp4、mkv/o_opus441.mkv、p_gap1s.mp4、z_zerohead.mkv');
+/* 6. 条目末尾 4 个 0。moov 在文件尾，样本偏移不用动 */
+function tailed(out, args, hdl, typ) {
+  ff([...args, '-f', 'mov', out]);
+  let q = fs.readFileSync(out);
+  const mv = find(q, 0, q.length, 'moov');
+  if (mv.e !== q.length) throw new Error('moov 不在文件尾');
+  for (let o = mv.s + 8; o + 8 <= mv.e; o += q.readUInt32BE(o)) {
+    if (q.toString('latin1', o + 4, o + 8) !== 'trak') continue;
+    const up = [mv, { s: o, e: o + q.readUInt32BE(o) }], h = find(q, find(q, o + 8, up[1].e, 'mdia').s + 8, up[1].e, 'hdlr');
+    if (q.toString('latin1', h.s + 16, h.s + 20) !== hdl) continue;
+    for (const ty of ['mdia', 'minf', 'stbl', 'stsd']) { const p = up[up.length - 1]; up.push(find(q, p.s + 8, p.e, ty)); }
+    const es = up[up.length - 1].s + 16, en = { s: es, e: es + q.readUInt32BE(es) };
+    if (q.toString('latin1', es + 4, es + 8) !== typ) throw new Error('条目不是 ' + typ);
+    up.push(en);
+    q = Buffer.concat([q.subarray(0, en.e), Buffer.alloc(4), q.subarray(en.e)]);
+    for (const x of up) q.writeUInt32BE(q.readUInt32BE(x.s) + 4, x.s);
+    fs.writeFileSync(out, q);
+    return;
+  }
+  throw new Error('没有 ' + hdl + ' 轨');
+}
+const src6 = ['-f', 'lavfi', '-i', 'testsrc=duration=12:size=640x360:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=12', '-c:v', 'libx264', '-g', '25', '-pix_fmt', 'yuv420p',
+              '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-movflags', 'write_colr', '-c:a', 'aac', '-b:a', '96k'];
+tailed(M + 'q_qt_tail.mov', src6, 'vide', 'avc1');
+tailed(M + 'q_qt_tail_a.mov', src6, 'soun', 'mp4a');
+console.log('写好了 test/media/i_hevc_clap.mov、j_aac96k.mp4、o_opus441.mp4、mkv/o_opus441.mkv、p_gap1s.mp4、z_zerohead.mkv、q_qt_tail.mov、q_qt_tail_a.mov');

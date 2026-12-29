@@ -9,6 +9,7 @@
  *   再把 Opus 条目里的 channelcount（条目开头往后第 24 字节，两字节）改成 1
  * iPhone 式的 HEVC .mov（hvc1 条目里有 colr(nclc) 和 clap）、条目里采样率写成 30464 的 96 kHz AAC、dOps 里输入采样率写成 44100 的 Opus、
  * moov 在开头视频晚 1 秒开始的：node test/gen-extras.mjs → i_hevc_clap.mov、j_aac96k.mp4、o_opus441.mp4、p_gap1s.mp4
+ * 苹果写法、条目末尾补 4 个 0 的 .mov：也是 gen-extras.mjs → q_qt_tail.mov（视频条目）、q_qt_tail_a.mov（声音条目）
  * Opus 的 init 段：条目的采样率和 dOps 的输入采样率都要是 48000（Chromium 要两个一样，2026-12-20）。
  * 视频首帧在 0：有开头空编辑的照空编辑的长度（p_gap1s.mp4 是 1 秒） */
 import fs from 'node:fs';
@@ -34,6 +35,14 @@ function entryKids(init) {
   const st = init.indexOf('stsd') - 4, ent = st + 16, end = ent + init.readUInt32BE(ent), out = [];
   for (let o = ent + 8 + 78; o + 8 <= end; o += init.readUInt32BE(o)) { if (init.readUInt32BE(o) < 8) break; out.push(init.toString('latin1', o + 4, o + 8)); }
   return out;
+}
+
+/* 第一个样本条目里，子盒子后面剩几个凑不成盒子的字节（fixed：条目固定部分，视频 78、声音 28） */
+function entryTail(init, fixed) {
+  const ent = init.indexOf('stsd') + 12, end = ent + init.readUInt32BE(ent);
+  let o = ent + 8 + fixed;
+  while (o + 8 <= end && init.readUInt32BE(o) >= 8) o += init.readUInt32BE(o);
+  return end - o;
 }
 
 for (const file of process.argv.slice(2)) {
@@ -79,6 +88,7 @@ for (const file of process.argv.slice(2)) {
       const ver = at > 0 ? init.readUInt16BE(at + 4 + 8) : -1;
       if (ver !== 0 || init.indexOf('wave') >= 0) fail(`音频 init 段不是 ISO 写法（条目 version ${ver}${init.indexOf('wave') >= 0 ? '，还有 wave' : ''}）`);
       if (tr.stsdNote) console.log('    ' + tr.stsdNote);
+      if (entryTail(init, 28)) fail(`声音条目末尾多 ${entryTail(init, 28)} 字节`);
       if (tr.format === 'Opus') {
         const d = init.indexOf('dOps'), inRate = d > 0 ? init.readUInt32BE(d + 8) : -1, entryRate = at > 0 ? init.readUInt32BE(at + 28) >>> 16 : -1;
         console.log(`    Opus：条目采样率 ${entryRate}，dOps 输入采样率 ${inRate}，声道 ${d > 0 ? init[d + 5] : '?'} / 条目 ${at > 0 ? init.readUInt16BE(at + 20) : '?'}`);
@@ -92,6 +102,8 @@ for (const file of process.argv.slice(2)) {
     if (tr.kind === 'video') {
       const qt = (init) => entryKids(Buffer.from(init)).filter(k => k === 'fiel' || k === 'chrm' || k === 'clap');
       if (/colr/.test(tr.stsdNote || '') && !entryKids(Buffer.from(parts[0])).includes('colr')) fail('colr 被拿掉了');
+      /* 子盒子要正好铺满条目：末尾多几个字节（QuickTime 的 4 个 0），Chromium 就整段拒收（2026-12-29；q_qt_tail.mov） */
+      if (entryTail(Buffer.from(parts[0]), 78)) fail(`视频条目末尾多 ${entryTail(Buffer.from(parts[0]), 78)} 字节`);
       if (qt(parts[0]).length) fail(`视频 init 段里还有 ${qt(parts[0]).join('、')}`);
       if (tr.stsdNote) console.log('    ' + tr.stsdNote);
       const copy2 = Buffer.from(moovBytes);

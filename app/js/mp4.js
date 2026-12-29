@@ -313,7 +313,7 @@ var Mp4 = (function () {
             var kids = tr.kind === "video" ? children(b, entry.p + 78, entry.e) : tr.kind === "audio" ? children(b, c0, entry.e) : [];
             /* colr 带上它的种类（ISO 的 nclx、QuickTime 的 nclc、ICC 的 prof / rICC） */
             tr.stsdNote = "stsd v" + b[stsd.p] + " " + u32(b, stsd.p + 4) + " 条 " + t + "[" + kids.map(function (k) {
-                return k.type + (k.type === "colr" && k.e - k.p >= 4 ? "(" + String.fromCharCode(b[k.p], b[k.p + 1], b[k.p + 2], b[k.p + 3]) + ")" : "");
+                return k.type + (/^(avcC|hvcC)$/.test(k.type) ? k.e - k.s : "") + (k.type === "colr" && k.e - k.p >= 4 ? "(" + String.fromCharCode(b[k.p], b[k.p + 1], b[k.p + 2], b[k.p + 3]) + ")" : "");
             }).join(",") + "]";
         } catch (e) { tr.stsdNote = "stsd 读不出：" + e.message; }
         if (tr.kind === "audio" && !tr.unsupported) {
@@ -337,14 +337,22 @@ var Mp4 = (function () {
      * clap（裁出来的有效画面）也拿掉（12-08 巴西一台 Tizen 8：一段 iPhone 式的 HEVC .mov，hvc1[hvcC,colr,clap] 的 init 段 778 字节一进去就
      * 「stream parsing failed」）：MSE 那边从来不按它裁，留着没用。是不是它让解析器出错，那一份分不出来（colr、hvcC 也可能）：
      * 那行现在带上 colr 的种类（nclx / QuickTime 的 nclc），再撞上一份就看得出。colr 不动：iPhone 的 HDR 片子（HLG）靠它说清楚，
-     * 改写了会让认得它的电视换一种画法。别的子盒子（avcC / hvcC、pasp、colr、btrt…）原样留着 */
+     * 改写了会让认得它的电视换一种画法。别的子盒子（avcC / hvcC、pasp、colr、btrt…）原样留着。
+     * **条目末尾凑不成盒子的零头也拿掉（2026-12-29，真的原因多半是它）**：QuickTime 的写法在子盒子后面补 4 个 0 当结束符，Chromium 的解析器
+     * 一个接一个读子盒子，读到这 4 个字节不够一个盒子头就整段拒收（「RunSegmentParserLoop: stream parsing failed」）。12-20、12-23 两台 Tizen 9 上
+     * 苹果写的 avc1[avcC,colr(nclc)] 就是这样；怀疑过 colr，在参考机（Tizen 9）上把 colr 的十几种写法、尺寸、级别各塞了一遍，全都放得了，
+     * 只有末尾多几个字节的进不去（桌面 Chrome 一样）。上面 fiel / chrm / clap 那几份也都是 QuickTime 写的，去掉它们时条目重拼、零头跟着没了。
+     * nclx 的 colr 少了最后一个字节（正文不到 11 字节）也是整段拒收，这样的 colr 不要了 */
     var QT_VIDEO_ONLY = /^(fiel|chrm|clap)$/;
+    function tailBytes(kids, from, end) { return end - (kids.length ? kids[kids.length - 1].e : from); }
+    function shortNclx(b, k) { return k.type === "colr" && k.e - k.p < 11 && k.e - k.p >= 4 && type4(b, k.p) === "nclx"; }
     function isoVideo(b, entry) {
-        var kids = children(b, entry.p + 78, entry.e), drop = kids.filter(function (k) { return QT_VIDEO_ONLY.test(k.type); });
-        if (!drop.length) { return null; }
-        var keep = kids.filter(function (k) { return !QT_VIDEO_ONLY.test(k.type); }).map(function (k) { return b.subarray(k.s, k.e); });
+        var kids = children(b, entry.p + 78, entry.e), bad = function (k) { return QT_VIDEO_ONLY.test(k.type) || shortNclx(b, k); };
+        var drop = kids.filter(bad), tail = tailBytes(kids, entry.p + 78, entry.e);
+        if (!drop.length && !tail) { return null; }
+        var keep = kids.filter(function (k) { return !bad(k); }).map(function (k) { return b.subarray(k.s, k.e); });
         var ent = box(entry.type, b.subarray(entry.p, entry.p + 78), concat(keep));
-        return { stsd: full("stsd", 0, 0, concat([raw(function (w) { w.u32(1); }, 4), ent])), why: drop.map(function (k) { return k.type; }).join("、") };
+        return { stsd: full("stsd", 0, 0, concat([raw(function (w) { w.u32(1); }, 4), ent])), why: drop.map(function (k) { return k.type; }).concat(tail ? ["末尾 " + tail + " 字节"] : []).join("、") };
     }
 
     /* 声音条目写成 ISO 的样子再进 init 段。电视的 MP4 解析器只认 ISO 那一种：
@@ -363,6 +371,7 @@ var Mp4 = (function () {
         var why = [], ch = tr.channels, rate = tr.rate, opusIn = 0;
         if (ver) { why.push("QuickTime v" + ver); }
         if (wave) { why.push("esds 从 wave 里拿出来"); }
+        if (tailBytes(kids, c0, entry.e)) { why.push("去掉末尾 " + tailBytes(kids, c0, entry.e) + " 字节"); }     // 和视频条目一样（isoVideo）
         if (tr.format === "Opus" && dops && dops.e - dops.p >= 2) {
             if (rate !== 48000) { why.push("条目的采样率 " + rate + " → 48000"); }
             rate = 48000;
