@@ -55,8 +55,10 @@ test/check-subs.mjs subs.js 校验（编码、格式、tx3g、MKV 块；PGS 和 
 test/i18n.mjs     界面每句话都有英文、占位符对得上；app.js 里往屏幕上写的地方没有漏套 T
 test/peer-clash.mjs  会话库里存着的人和新来的撞了（唯一索引）：真的 mtcute IdbStorage + 真的 tg.js，清缓存、会话不丢
 test/recover-dc.mjs  下载停了的第 2 步：文件在主 DC 上不调 recreateDc（拆主连接重建不成整个客户端就坏了），别的 DC 照调（deploy / release 卡着）
+test/knock.mjs    下载没回应时直接连一下那个 DC（tg.js 的 knock）：通、不答、没连上各写成什么话；`--net` 对着真的五个 DC（deploy / release 卡着）
 test/other-dc.mjs  会话没了的 401 只是别的 DC 上的授权：主连接答得上就删别的 DC 的授权、再试，不重新加载（tg.js 的 onlyOtherDc）
 test/head-kick.mjs  读头的请求踢得动（player.js 的 readRange：从拿到的地方接着要、dead 就抛；deploy / release 卡着）
+test/lane-abort.mjs  顺序读的那条下载说停就断掉（player.js 的 startStream：MKV / TS 认出来之后；PLAYER= 拿上一版对照；deploy / release 卡着）
 test/start-gap.mjs  开头空档跳到哪（player.js 的 startGap，含前面不到半秒的碎段）、开头几个 0（zeroRun）（deploy / release 卡着）
 test/push.mjs     Telegram 推过来的原始更新怎么认（tg.js 的 pushed：哪个会话、哪几条、进不进网格；真的 tg.js 放进 vm）
 test/apikey.mjs   API ID 从哪来、填写页：没带 / 带的被拒 / 打乱过的 / 能用，键盘真敲进输入框（假 Telegram 层，截图 logs/api-*.png）
@@ -89,6 +91,7 @@ node test/peer-clash.mjs                         # 改 tg.js 的 again / login�
 node test/recover-dc.mjs                         # 改 tg.js 数据源的 recover、mtcute 版本之后（deploy / release 卡着）
 node test/other-dc.mjs                           # 改 tg.js 的 again / guard 碰上会话没了的处理之后
 node test/head-kick.mjs                          # 改 player.js 的 readRange 之后：读头的请求踢得动（deploy / release 卡着）
+node test/lane-abort.mjs                         # 改 player.js 的 startStream / findMoov 之后：停下来的下载都断掉（deploy / release 卡着）
 node test/start-gap.mjs                          # 改 player.js 的开头空档（startGap）、开头全是 0（zeroRun）之后（deploy / release 卡着）
 node test/stream-cancel.mjs                      # 改 tg.js 的下载取消（cut / hold / nextOr，含「不反复 race 同一个 promise」）、onBroken（含主 DC 下载卡死的 soft）之后（deploy / release 卡着）
 node test/deque.mjs                              # mtcute 的请求队列改之前 / 之后对拍（build/fix-deps.mjs；deploy / release 卡着，bundle.sh 查包）
@@ -102,7 +105,8 @@ zsh tools/deploy.sh --samples                    # README「拿什么试」那�
                                                  # 12-18 加的：播放速度（菜单里调、量播放头走多快、跳转之后还在、换一部片子记着、调回 1 倍），
                                                  # 12-20 加的：输入采样率 44100 的 Opus 带声音放、moov 在开头视频晚 1 秒、没声音轨的画面超出电视、出画面之前按了暂停、
                                                  # 往后跳两次不算卡顿、放着的时候冻过之后解码出错原样重开、2 倍时页面冻住改回 1 倍、画面停住（数据都在）换新的播放器重开，
-                                                 # 12-22 加的：开头全是 0 的文件说清楚坏了；12-29 加的：视频条目末尾补 4 个 0 的 .mov（61 步，约 9 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
+                                                 # 12-22 加的：开头全是 0 的文件说清楚坏了；12-29 加的：视频条目末尾补 4 个 0 的 .mov；12-30 加的：直连 DC2 / 4 / 5、
+                                                 # MKV 读完头丢下的下载断掉没有（63 步，约 6 分钟）；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --fit                        # 画面（issue #14）：21:9 / 4:3 测试片各换五种画面、每种 10 秒，按遥控器确认才开始，要人在电视前看；顺带打开「来源栏显示哪些」；先开 RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --live                       # 开着的来源跟着 Telegram 变（issue #15）：收藏夹里定时 30 秒转进一部，到点 Telegram 推过来、网格自己多出来，再删掉（6 步，1–3 分钟）
 zsh tools/deploy.sh --forward                    # 转发在真账号上走一遍：红键列表、返回取消、转进收藏夹、收藏夹在来源里、再删掉、放片子时按（10 步，1 分钟）
@@ -114,6 +118,7 @@ zsh tools/release.sh                             # 发布包 → dist/telegram-t
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # 改 player.js 之后（造出来的情况：?stall=（&drain=1 / &flood=N）/ ?fatal=1 / ?resume=（&prestuck=1）/ ?ref=1 / ?headstall= / ?corrupt=&freeze= / ?freezefatal= / ?prepause=1 / ?seekjank=（配 LAT=1500）/ ?nostart=1 / n_nomoov.mp4 / p_gap1s.mp4 / o_opus441.mp4 / z_zerohead.mkv，见 player.html 头）
 node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui-*.png（ONLY=mkv / acct / music / history / speed / fit / substyle / show / live / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken 只跑那一段，ONLY=gone / pin / hide 只在单跑时走（会改账号 / 改勾选），UILANG=en 英文界面）
 ```
+**自测时剩余内存低于 150 MB 应用自己退出**（日志「中止：内存只剩…」，12-30：内存吃光整台电视卡死、遥控器没反应，要用户重启）。
 **自测构建（--diag / --loginexpiry / --samples / --music / --forward / --fit / --live / --wakeupdate）测完马上 `zsh tools/deploy.sh` 装回正常构建**（`--wakeupdate` 之后电视上跑着测试版本的更新包，装回的正常构建版本号要比它高）。
 
 ## 改代码之前要知道的
@@ -144,13 +149,15 @@ node test/serve.mjs & node test/ui-emu.mjs       # 改界面之后，看 logs/ui
   两跳最长隔多久、`visibilityState`、SourceBuffer 忙不忙。出画面要等播放头真挪到起点上（`sess.moved`）。「N 秒没收到」不算攒够了没在要的时间（`wantIdle`）。
   12-20：**出画面之后**的解码出错、就在冻过 / 从后台切回来之后，也报 `stale`、在出错的地方原样重开（五分钟一次）；原样重开之后又是 `stale` 的照常报错、不改成不带声音。
   **暂停着、手上有起点那一帧也算出画面**；**moov 在开头的从头放也跳开头空档**（`cleared`；前面不到半秒的碎段跳过，`startGap`，12-22）；**跳转的等待不算卡顿**（`stuckSeek`）。下载停了的第 1 步**探一下**
-  （tg.js 的 `probe`：`upload.getFile` 4KB、`floodSleepThreshold: 0`，不给 mtcute `timeout`），**Telegram 让等（FLOOD_(PREMIUM_)WAIT）就等完再接着下**、不升级（`flood`，最多 5 分钟）；
+  （tg.js 的 `probe`：`upload.getFile` 4KB、`floodSleepThreshold: 0`，不给 mtcute `timeout`；没回的再写一句「直连 DC4：…」= 页面自己开 WebSocket 发一条 `req_pq_multi`（`knock`，12-30 8GQY-DVJS：主连接 DC5 好好的、DC4 一个字节不给、重建也没用）：「没连上」是当地到那个 DC 不通，「通」就是 mtcute 那边卡在换密钥 / 授权），**Telegram 让等（FLOOD_(PREMIUM_)WAIT）就等完再接着下**、不升级（`flood`，最多 5 分钟）；
   自救一步之后 20 秒里出画面的看门狗不放弃（`graceUntil`）；**90 秒放弃时两条轨在播放头都有 10 秒以上**，说「数据都到了、电视的播放器没开始放，再试一次、不行拔电源重启电视」
   （不是「90 秒没出画面」，12-22）；**开头 16 字节全是 0** 说文件坏了、不当出事（`zeroRun`，12-22）；**新的文件引用也马上过期连着 3 次**说清楚、不再试（`refDead`）。
   **不给 mtcute `abortSignal`**（它取消排着的请求会弄坏 `@fuman/utils` 的 Deque，安装包里 `build/fix-deps.mjs` 打包前改掉了），取消在 tg.js 里做（`cut` / `hold`），
   **每块自己挂 abort 监听、到了就摘，不拿一直不结束的 promise 去 race**（`nextOr`：老 V8 把每块 512KB 都留在那个 promise 上，1.2.20–1.3.3 老电视一条下载下到 400–900MB
   就内存耗尽、页面冻住、在前台没了 —— issue #10 真正的原因，12-21）；状态行带「内存剩 N MB」「JS 堆」（`memNote`）；
   客户端还是坏了（重建 DC 没成、「Connection destroyed」连着来）就重新加载、回来接着放（`TG.onBroken`）。AAC 的采样率认 ASC 的；48 kHz 以上的 AAC 解不了按电视记下。
+  **每次请求不管怎么结束都 abort**（`startStream` 的 finally，12-30：MKV / TS 认出来之后丢下的那条没断，网址直接读的一次要到文件尾，电视在后台一路拉、
+  一分钟少几百 MB 内存，关掉片子也不停，整台电视卡死）。数据源里自己开的 fetch 也一样：不读了就断。
   `fatal` 之后计时器都停（`sess.dead`），读 `buffered` 走 `sbBuffered()`。
   **「没走」看离上次走到的地方超过 0.25 秒没有**（`MOVE` / `anchorT`，不比 currentTime 一模一样：停住时它还在一点点变，12-13 HA8P 停了两分半没被认出来）；
   **数据在、播放头不走 10 秒 / SourceBuffer 一直在忙 15 秒 = 电视的播放管线卡住了**，报 cause `stuck`，app.js 换新的 MediaSource 原样重开（`tryFresh`，五分钟一次，

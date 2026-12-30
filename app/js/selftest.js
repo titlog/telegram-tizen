@@ -18,7 +18,7 @@
  * 派发和遥控器一样的 keydown。最后一行 SELFTEST: 结束，全部通过 / N 步失败。⚠️ 测完马上 zsh tools/deploy.sh 装回正常构建。 */
 (function () {
     "use strict";
-    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate", "forward", "fit", "live"].indexOf(SELFTEST) < 0) { return; }
+    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate", "forward", "fit", "live", "speed"].indexOf(SELFTEST) < 0) { return; }
 
     var fails = 0, steps = 0;
     function R(s) { Log.report("SELFTEST", s); }
@@ -41,6 +41,19 @@
         return poll();
     }
     function line() { return document.getElementById("opts-diag").textContent; }
+    /* 剩余内存太低就自己退出（2026-12-30：丢下的下载把内存吃光，整台电视卡死、遥控器没反应，四次）。不走限速，每 2 秒看一次 */
+    var memMin = Infinity;
+    (function () {
+        function left() { try { return Math.round(tizen.systeminfo.getAvailableMemory() / 1048576); } catch (e) { return Infinity; } }
+        var t = setInterval(function () {
+            var m = left();
+            memMin = Math.min(memMin, m);
+            if (m >= 150) { return; }
+            clearInterval(t);
+            R("中止：内存只剩 " + m + "MB，自己退出，免得电视卡死");
+            setTimeout(function () { tizen.application.getCurrentApplication().exit(); }, 500);
+        }, 2000);
+    })();
 
     function diagRun() {
         var wasOn = Diag.enabled(), manualId = "";
@@ -191,7 +204,8 @@
     async function sintel() {
         var zh = I18n.lang === "zh", orig = { source: TG.source, subtitlesFor: TG.subtitlesFor, download: TG.download };
         /* 数据源用 web.js 的 httpSource（网页链接里的 MP4 也是它）：顺带看电视上读不读得到 Content-Range（不给大小提示） */
-        var src = await Web.httpSource(SINTEL);
+        var src = await Web.httpSource(SINTEL), headSig = null, inner = src.stream, getMoov = Store.getMoov;
+        src.stream = function (offset, signal, throttle) { headSig = headSig || signal; return inner(offset, signal, throttle); };
         check("探 MKV 的大小（Content-Range）", src.size === 1180090590 && !src.sizeFrom, src.size + " 字节，" + src.probeMs + "ms");
         var it = { key: "selftest:sintel", fileKey: "selftest:sintel", title: "Sintel（自测）", fileName: "Sintel.2010.1080p.mkv", asFile: true, size: src.size,
                    duration: 888, date: new Date(), msg: { id: 0, chat: { id: 0 } }, info: { year: "", rating: "", director: "" }, mime: "video/x-matroska", http: SINTEL };
@@ -202,11 +216,14 @@
             /* 从 1:40 接着放：第一句对白在 1:47 */
             Store.setProgress(it.fileKey, 100, 888, it.title);
             Store.setPrefs(it.fileKey, { sub: undefined, audio: undefined });
+            /* 头每次都现读，不用上一轮存下的：读完头丢下的那条下载要断掉（2026-12-30，见 player.js 的 startStream） */
+            Store.getMoov = function () { return Promise.resolve(null); };
             var t0 = Date.now();
             window.__app.play(it);
             var ok = await until(playing(100.5), 90000);
             check("MKV 从 1:40 接着放", !!ok, ok ? (Date.now() - t0) + "ms 走起来，" + vid().videoWidth + "x" + vid().videoHeight : "90 秒没走起来：" + stateNow());
             if (!ok) { return; }
+            check("MKV 读完头，读头的那条下载断掉了", !!headSig && headSig.aborted, headSig ? (headSig.aborted ? "断了" : "还开着：会在后台一直往下拉，吃光内存") : "没读头");
             var a0 = vid().webkitAudioDecodedByteCount;
             await wait(3000);
             if (a0 === undefined || aacCounted !== true) { R("音频：" + (aacCounted === false ? "这台电视不数解码字节（AAC 也是 0）" : "前面没量到这台电视数不数解码字节（archive.org 那步没走起来）") + "，AC-3 有没有声音要听（提示「" + txt("toast") + "」）"); }
@@ -231,7 +248,7 @@
             check("MKV 快进 15 秒", !!moved, moved ? (Date.now() - t1) + "ms（含停手 0.7 秒），" + before.toFixed(0) + " → " + vid().currentTime.toFixed(0) + " 秒" : "30 秒没到：" + stateNow());
             await backHome();
         } finally {
-            TG.source = orig.source; TG.subtitlesFor = orig.subtitlesFor; TG.download = orig.download;
+            TG.source = orig.source; TG.subtitlesFor = orig.subtitlesFor; TG.download = orig.download; Store.getMoov = getMoov;
         }
     }
 
@@ -522,10 +539,29 @@
         }
     }
 
+    /* 播放速度（issue #7，12-18）：菜单里调、量播放头走多快、跳转重开后还在；换一部片子还是那个速度，再调回 1 倍 */
+    async function speedPart() {
+        try {
+            await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测播放速度）", { speed: true });
+            await localPlay("a_h264_fast.mp4", "换一部片子放起来（上一部调成了 0.5 倍）", { rateKept: 0.5 });
+        } finally { if (Store.rate() !== 1) { Store.setRate(1); R("播放速度没调回 1 倍，直接改了存的（这次运行界面上还是旧的）"); } }
+    }
+    /* --speed：只跑播放速度那一段（12-30 --samples 连着两次在这一段把电视冻住，拿它对照新旧两版）。上次冻死没调回来的速度先调回 1 倍 */
+    async function speedRun() {
+        R("开始（只跑播放速度，存着的速度 " + Store.rate() + "x）");
+        if (!await until(function () { return window.__app.screen() === "home" ? true : null; }, 60000)) { R("中止：没到主页"); return; }
+        if (Store.rate() !== 1) { Store.setRate(1); R("上次留下的速度不是 1 倍：调回 1 倍、重新加载"); await wait(500); location.reload(); return; }
+        try { await speedPart(); } catch (e) { R("中止：" + (e && e.message)); }
+        R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
+    }
+
     async function samplesRun() {
         R("开始（界面 " + I18n.lang + "）");
         var home = await until(function () { return window.__app.screen() === "home" ? true : null; }, 60000);
         check("启动到主页", !!home, "现在是 " + window.__app.screen());
+        /* 下载没回应时写进日志的「直连 DC」（tg.js 的 knock，12-30）：在电视的引擎上连得上、问得出话 */
+        var kn = await Promise.all([2, 4, 5].map(function (dc) { return TG.knock(dc); }));
+        check("直连 DC2 / 4 / 5 都答话", kn.every(function (x) { return /：通，/.test(x); }), kn.join("").slice(1));
         try {
             for (var i = 0; i < IA.length; i++) {
                 var t0 = performance.now();
@@ -588,12 +624,9 @@
             await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测往后跳、放着的时候冻过）", { seeks: 2, midFreeze: true });
             /* 画面停住、数据都在（issue #10，12-20）：换一个新的 MediaSource 原样重开。上一部用掉了这部片子五分钟一次的原样重开，重新打开一次就清了 */
             await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测画面停住）", { stuck: true });
-            /* 播放速度（issue #7，12-18）：菜单里调、量播放头走多快、跳转重开后还在；换一部片子还是那个速度，再调回 1 倍 */
-            try {
-                await localPlay("e_long_2h.mp4", "两小时的片子放起来（下面接着测播放速度）", { speed: true });
-                await localPlay("a_h264_fast.mp4", "换一部片子放起来（上一部调成了 0.5 倍）", { rateKept: 0.5 });
-            } finally { if (Store.rate() !== 1) { Store.setRate(1); R("播放速度没调回 1 倍，直接改了存的（这次运行界面上还是旧的）"); } }
+            await speedPart();
         } catch (e) { R("中止：" + (e && e.message)); }
+        if (memMin < Infinity) { R("这一轮剩余内存最低 " + memMin + "MB"); }
         R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
     }
 
@@ -1119,5 +1152,5 @@
         R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
     }
 
-    setTimeout(SELFTEST === "live" ? liveRun : SELFTEST === "fit" ? fitRun : SELFTEST === "forward" ? forwardRun : SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
+    setTimeout(SELFTEST === "speed" ? speedRun : SELFTEST === "live" ? liveRun : SELFTEST === "fit" ? fitRun : SELFTEST === "forward" ? forwardRun : SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
 })();

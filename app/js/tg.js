@@ -902,14 +902,15 @@ var TG = (function () {
                 if (r) { loc = { _: "inputDocumentFileLocation", id: r.id, accessHash: r.accessHash, fileReference: r.fileReference, thumbSize: "" }; dc = r.dcId; }
             } else if (item.doc) { loc = item.doc.location; if (typeof loc === "function") { loc = loc(); } dc = item.doc.dcId; }
             if (!loc || !client.call) { return { text: "探测：没有文件位置，没探" }; }
-            var off = lastStart, t0 = Date.now(), where = "（DC" + (dc || "?") + "，从 " + (off / 1048576).toFixed(1) + "MB 要 4KB）", timer = 0, TO = {};
+            /* 和 getFile 同时敲门，只在它没回的时候写进日志 */
+            var kn = knock(dc), off = lastStart, t0 = Date.now(), where = "（DC" + (dc || "?") + "，从 " + (off / 1048576).toFixed(1) + "MB 要 4KB）", timer = 0, TO = {};
             var req = Promise.resolve().then(function () {
                 return client.call({ _: "upload.getFile", location: loc, offset: off, limit: 4096 }, { dcId: dc || undefined, kind: "download", floodSleepThreshold: 0, maxRetryCount: 0 });
             }).then(function (x) { return { ok: x }; }, function (e) { return { err: e }; });
             var got = await Promise.race([req, new Promise(function (res) { timer = setTimeout(function () { res(TO); }, 10000); })]);
             clearTimeout(timer);
             var ms = Date.now() - t0;
-            if (got === TO) { return { text: "探测：10 秒没回" + where }; }
+            if (got === TO) { return { text: "探测：10 秒没回" + where + await kn }; }
             if (got.ok) { return { text: "探测：" + ms + "ms 拿到 " + (got.ok.bytes ? got.ok.bytes.length : 0) + " 字节" + (got.ok._ && got.ok._ !== "upload.file" ? "（" + got.ok._ + "）" : "") + where }; }
             var m = String(got.err && (got.err.message || got.err.text) || got.err), fw = /(FLOOD_PREMIUM_WAIT|FLOOD_WAIT)_(\d+)/.exec(m);
             if (fw) { return { text: "探测：" + fw[0] + "，" + ms + "ms" + where, wait: +fw[2] }; }
@@ -985,6 +986,58 @@ var TG = (function () {
         };
     }
 
+    /* 直接连一下存这个文件的 DC（2026-12-30）：8GQY-DVJS（斯里兰卡）刚登录，主连接 DC5 好好的，DC4 一个字节都不给，重建也没用；
+     * 是当地连不上 DC4，还是连上之后卡在换密钥 / 导出授权，日志分不出来。mtcute 在后台线程里，它的连接状态看不到，
+     * 所以页面自己开一条 WebSocket（地址和 mtcute 的一样），发一条不用登录的 req_pq_multi，看 DC 答不答。不解答案，收到字节就算。
+     * 不带账号的任何东西。回一句话，最多 8 秒，从不抛。 */
+    function knock(dc) {
+        var NAME = { 1: "pluto", 2: "venus", 3: "aurora", 4: "vesta", 5: "flora" }[dc], t0 = Date.now();
+        if (!NAME || typeof WebSocket === "undefined") { return Promise.resolve(""); }
+        return new Promise(function (ok) {
+            var ws = null, opened = -1, sent = false, over = false, timer = 0;
+            function end(s) {
+                if (over) { return; }
+                over = true;
+                clearTimeout(timer);
+                try { ws.close(); } catch (e) {}
+                ok("；直连 DC" + dc + "：" + s);
+            }
+            timer = setTimeout(function () {
+                end(opened < 0 ? "8 秒没连上" : "连上了（" + opened + "ms），" + (sent ? "问了一句 8 秒内没答" : "没问成"));
+            }, 8000);
+            try { ws = new WebSocket("wss://" + NAME + ".web.telegram.org/apiws", "binary"); } catch (e) { end("开不了：" + (e && e.message)); return; }
+            ws.binaryType = "arraybuffer";
+            ws.onopen = function () {
+                opened = Date.now() - t0;
+                hello(dc).then(function (b) { if (!over) { ws.send(b); sent = true; } }, function (e) { end("连上了（" + opened + "ms），没问成：" + (e && e.message)); });
+            };
+            ws.onmessage = function (m) { end("通，连上 " + opened + "ms、答话 " + (Date.now() - t0) + "ms，" + (m.data && m.data.byteLength || 0) + " 字节"); };
+            ws.onclose = function (e) { end((opened < 0 ? "没连上" : "连上了（" + opened + "ms）又断了") + "，" + (Date.now() - t0) + "ms，code " + e.code); };
+        });
+    }
+    /* 混淆过的开头 64 字节 + 一条明文的 req_pq_multi（MTProto 的 obfuscated2 + intermediate；浏览器的 WebSocket 只收这种） */
+    function hello(dc) {
+        var sub = typeof crypto !== "undefined" && crypto.subtle;
+        if (!sub) { return Promise.reject(new Error("没有 crypto.subtle")); }
+        var b = new Uint8Array(64 + 4 + 40), d = new DataView(b.buffer), now = Date.now();
+        do { crypto.getRandomValues(b.subarray(0, 64)); } while (b[0] === 0xef || d.getUint32(4, true) === 0 || [0x44414548, 0x54534f50, 0x20544547, 0x4954504f, 0x02010316, 0xdddddddd, 0xeeeeeeee].indexOf(d.getUint32(0, true)) >= 0);
+        d.setUint32(56, 0xeeeeeeee, true);
+        d.setInt16(60, dc, true);
+        d.setUint32(64, 40, true);                                          // 长度；auth_key_id 8 字节是 0
+        d.setUint32(76, (now % 1000) * 4294967 & ~3, true);                 // msg_id：低 32 位是秒的小数部分，4 的倍数
+        d.setUint32(80, Math.floor(now / 1000), true);
+        d.setUint32(84, 20, true);
+        d.setUint32(88, 0xbe7e8ef1, true);                                  // req_pq_multi
+        crypto.getRandomValues(b.subarray(92, 108));
+        return sub.importKey("raw", b.slice(8, 40), "AES-CTR", false, ["encrypt"]).then(function (k) {
+            return sub.encrypt({ name: "AES-CTR", counter: b.slice(40, 56), length: 128 }, k, b);
+        }).then(function (x) {
+            var out = new Uint8Array(x);
+            out.set(b.subarray(0, 56), 0);                                  // 前 56 字节发明文
+            return out;
+        });
+    }
+
     return {
         init: init, me: me, login: login, logout: logout, sources: sources, videos: videos, links: links, videoCount: videoCount, thumb: thumb, cover: cover, source: source,
         search: search, subtitlesFor: subtitlesFor, download: download, byRefs: byRefs,
@@ -1005,6 +1058,7 @@ var TG = (function () {
         /* 给自测（--live）：把一条原始的推送当成 Telegram 推过来的 */
         feed: function (u) { pushed(u); },
         /* 给自测（js/selftest.js --loginexpiry）扣消息用 */
-        client: function () { return client; }
+        client: function () { return client; },
+        knock: knock
     };
 })();
