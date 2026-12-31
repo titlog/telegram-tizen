@@ -13,8 +13,8 @@ the TV. MP4s sent as videos, MKVs and MP4s sent as files, and links to `.m3u8` s
 mirroring: the TV downloads the original file itself, so the picture is as good as the original, and you can put
 your phone down once the message is sent.
 
-> **The interface is in English, Spanish, Portuguese or Chinese.** It follows the TV's system language — Spanish,
-> Portuguese or Chinese if the TV is set to one of those, English otherwise — and the last entry of the source list
+> **The interface is in English, Spanish, Portuguese, Russian or Chinese.** It follows the TV's system language — Spanish,
+> Portuguese, Russian or Chinese if the TV is set to one of those, English otherwise — and the last entry of the source list
 > (Language) switches it.
 
 > **Not affiliated with Telegram or Samsung.** A personal project, MIT licence.
@@ -25,12 +25,16 @@ your phone down once the message is sent.
 
 *Videos and web links forwarded to one group, three to a row; ones you have started show a progress bar.*
 
+![Film details](docs/screenshots/en-08-film.jpg)
+
+*Hold OK on a film: poster, ratings, summary, director and cast, and buttons to resume, start over or take it out of Continue watching.*
+
 | | |
 |---|---|
 | ![Source list](docs/screenshots/en-02-sources.jpg) | ![Playing an MKV](docs/screenshots/en-03-player.jpg) |
-| Press Left to slide out the source list: the groups and channels that have videos | A 1.1 GB MKV sent as a file, streaming, with its English subtitle track on |
-| ![The hold-OK menu](docs/screenshots/en-04-menu.jpg) | ![A web link](docs/screenshots/en-05-web.jpg) |
-| Hold OK: playback speed, picture size (Fit, Zoom to fill, Stretch) and the ten subtitle tracks inside the file | An archive.org film page posted in the group: the TV looks up the 1080p original and plays it |
+| Press Left to slide out the source list: Continue watching, History, and the groups and channels that have videos | A 1.1 GB MKV sent as a file, streaming, with its English subtitle track on |
+| ![The playback menu](docs/screenshots/en-04-menu.jpg) | ![A web link](docs/screenshots/en-05-web.jpg) |
+| Press Down: playback speed, picture size (Fit, Zoom to fill, Stretch) and the ten subtitle tracks inside the file | An archive.org film page posted in the group: the TV looks up the 1080p original and plays it |
 | ![Music](docs/screenshots/en-06-music.jpg) | ![History](docs/screenshots/en-07-history.jpg) |
 | Songs posted in a channel: pick one and the rest play in order; Back returns to the list while it keeps playing | History: everything you've played, most recent first, with where it came from and how far you got |
 
@@ -40,7 +44,8 @@ your phone down once the message is sent.
 > Sprite Fright, Charge, Elephants Dream, Coffee Run and Caminandes 3, © Blender Foundation / Blender Studio,
 > CC BY 2.5–4.0 — and from [archive.org](https://archive.org/), Sita Sings the Blues (Nina Paley, 2008, CC0),
 > The General (Buster Keaton, 1926) and His Girl Friday (Howard Hawks, 1940), the last two public domain in the US.
-> Covers are frames from the films; sources and licences per film are in `test/readme-shots.mjs`. The music is
+> The film details page shows what Wikipedia (text CC BY-SA 4.0) and Wikidata (CC0) say about The General; its 1926 poster is
+> public domain in the US. Covers are frames from the films; sources and licences per film are in `test/readme-shots.mjs`. The music is
 > [The Open Goldberg Variations](https://archive.org/details/OpenGoldbergVariations) (Kimiko Ishizaka, 2012, CC0), with
 > Haussmann's 1748 portrait of Bach (public domain) as the cover.
 
@@ -62,15 +67,15 @@ your phone down once the message is sent.
   otherwise it plays without sound and says so.
 - **MPEG-TS** — `.ts` recordings, Blu-ray `.m2ts`, and TS files that were renamed `.mp4`: H.264 and HEVC video;
   AAC, MP3, AC-3 and E-AC-3 audio. A TS file has no index, so a jump lands within a few seconds of the spot you chose.
-- **Telegram's own lower resolutions.** Telegram keeps extra H.264 versions of many videos. Hold OK for the Quality
-  section of the menu; when playback keeps stalling the app suggests a smaller one, and when the TV can't decode the
+- **Telegram's own lower resolutions.** Telegram keeps extra H.264 versions of many videos. Press Down while it plays for the
+  Quality section of the menu; when playback keeps stalling the app suggests a smaller one, and when the TV can't decode the
   original it switches to one by itself and remembers that for the video. While a video opens or buffers, the screen
   shows how much has downloaded and how fast, or says when no data is arriving.
-- **Playback speed** from 0.5x to 2x (0.5, 0.75, 1, 1.25, 1.5, 1.75, 2): the top row of the hold-OK menu, changed
-  with Left / Right. It applies to every video and is kept when you restart the app; while it isn't 1x, the time under
+- **Playback speed** from 0.5x to 2x (0.5, 0.75, 1, 1.25, 1.5, 1.75, 2): the top row of the playback menu
+  (press Down), changed with Left / Right. It applies to every video and is kept when you restart the app; while it isn't 1x, the time under
   the progress bar shows it.
 - **Picture size**: Fit, Zoom to fill (fills the screen and crops the edges, keeping the shape) and Stretch, in the
-  hold-OK menu under the playback speed. The TV's own Picture Size setting is greyed out inside apps, so the black bars
+  playback menu under the speed. The TV's own Picture Size setting is greyed out inside apps, so the black bars
   of a widescreen or 4:3 video can be removed here. It applies to every video and is kept when you restart the app.
 - **Hide chats on a shared TV.** Settings → Choose sources lists the groups and channels with videos; uncheck the ones
   that shouldn't show on the TV, or hold OK on one in the source list and choose Hide from the source list. They are
@@ -83,9 +88,9 @@ your phone down once the message is sent.
   remote; it isn't encryption.
 - **Forwarding.** On a video in the grid, or while it plays, press the red button (or the button with four coloured
   dots) and pick Saved Messages or one of your groups or channels; OK forwards it. Only the groups and channels you can
-  post in are listed, and the one you used last is selected. The hold-OK menu has it too. Videos from a group or
+  post in are listed, and the one you used last is selected. The playback menu has it too. Videos from a group or
   channel that restricts forwarding can't be forwarded.
-- **Audio tracks and subtitles.** Hold OK while a video plays to open a menu: switch audio tracks (dubs, original,
+- **Audio tracks and subtitles.** Press Down while a video plays to open a menu: switch audio tracks (dubs, original,
   commentary), turn subtitles on, shift their timing in 0.1 s steps (hold the button to go faster), or open Subtitle style
   to change their size, position, color and background, kept for every video (image subtitles keep their own look).
   Subtitles can come from inside the file
@@ -96,7 +101,13 @@ your phone down once the message is sent.
   title or file name: `S01E03`, `EP03`, `E03`, `[03]`, `Show - 03`, and Chinese `第3集`.
 - **Search** every group and channel you are in, from the top of the source list — titles, captions and file
   names. Recent searches are kept, since typing with a remote is slow.
-- **History**, the second entry in the source list: the videos, web links and songs you've played, most recent first,
+- **Continue watching**, at the top of the source list once something is half-watched: videos you haven't finished, most
+  recent first; OK picks up where you stopped. When you finish an episode, the next one takes its place.
+- **Film details**: hold OK on a video in the grid. For films the page shows the poster, year, genres, ratings (IMDb,
+  Rotten Tomatoes, Metacritic, and Douban when the post gives one), a summary, the director and the cast, looked up on
+  Wikipedia and Wikidata; for other videos it shows the text of the post. You can also play from the start, forward the
+  video, or take it out of Continue watching there.
+- **History**, in the source list: the videos, web links and songs you've played, most recent first,
   with the group each came from and how far you got. Each account keeps its own (up to 200); Settings can clear it.
 - **Music**: songs posted in your groups and channels (MP3, M4A, OGG / Opus, WAV and FLAC) sit in the grid alongside
   the videos, and channels with only songs appear in the source list too. Pick one and the rest play in order; Up / Down
@@ -131,14 +142,16 @@ part inside the brackets as the title.
 | Where | Button | Does |
 |---|---|---|
 | Grid | arrows, OK | move, play |
-| Grid | Left on the first column | open the source list (Search and History are at the top; Account and the language switch are at the bottom) |
+| Grid | Left on the first column | open the source list (Search, Continue watching and History are at the top; Account and the language switch are at the bottom) |
+| Grid | hold OK | film details, play from the start, forward |
 | Grid | Red (or the four-dots button) | forward the video to Saved Messages, a group or a channel |
 | Grid | Back, twice | quit |
 | Player | OK, or Play/Pause | pause / resume |
-| Player | **hold OK** (about 1 s) | menu: playback speed, picture size, audio track, subtitles, subtitle style and timing, quality, next episode, forward |
+| Player | **Down** (or hold OK) | menu: playback speed, picture size, audio track, subtitles, subtitle style and timing, quality, next episode, forward |
 | Player | Red (or the four-dots button) | forward this video |
 | Player | Left / Right | −/+ 15 s; keep holding and the steps grow to 30 s, 1 min, 2 min, 5 min |
-| Player | Up / Down, or Fast-forward / Rewind | +/− 1 min; holding grows to 2, 5, 10, 15 min |
+| Player | Up | show the progress bar |
+| Player | Fast-forward / Rewind, if the remote has them | +/− 1 min; holding grows to 2, 5, 10, 15 min |
 | Player | Back | back to the grid (your position is saved) |
 | Source list | Account | switch accounts, add one, or sign the current one out (press OK twice) |
 
@@ -286,10 +299,10 @@ mkvtoolnix for the MKV set), with the commands at the top of each script:
 | `check-flac.mjs` | the FLAC decoder, byte for byte against ffmpeg |
 | `check-mp3.mjs` | MP3 decoded in segments, sample by sample against decoding the whole file |
 | `legacy-bigint.mjs` | the big-number code of the Tizen 5.0 build, against native BigInt |
-| `i18n.mjs` | every interface string has English, Spanish and Portuguese translations |
+| `i18n.mjs` | every interface string has English, Spanish, Portuguese and Russian translations |
 | `apikey.mjs` | where the API ID comes from, and the screen for entering one |
 | `run.mjs` | the playback engine in Chromium over a throttled server that imitates Telegram |
-| `ui-emu.mjs` | the whole interface with fake data, driven by key presses, with screenshots (`UILANG=en` for English, `ONLY=lang` for Spanish and Portuguese) |
+| `ui-emu.mjs` | the whole interface with fake data, driven by key presses, with screenshots (`UILANG=en` for English, `ONLY=lang` for Spanish, Portuguese and Russian) |
 | `readme-shots.mjs` | retakes the screenshots above (`UILANG=en` for these, without it the Chinese set) |
 
 Conclusions and how to debug are in [`CLAUDE.md`](CLAUDE.md); the background and measurements for each are in
@@ -300,7 +313,7 @@ Conclusions and how to debug are in [`CLAUDE.md`](CLAUDE.md); the background and
 ```
 app/              the client (no build step; mtcute is bundled into js/tg.bundle.js, and js/tg.legacy.js for Tizen 5.0, by deploy.sh)
   js/app.js         screens and remote keys: sign-in, grid, player, menu, next episode, search, forwarding
-  js/i18n.js        interface language: Chinese / English; Spanish and Portuguese in js/lang-es.js, js/lang-pt.js
+  js/i18n.js        interface language: Chinese / English; Spanish, Portuguese and Russian in js/lang-es.js, js/lang-pt.js, js/lang-ru.js
   js/accounts.js    several accounts: one session database each, per-person local records
   js/apikey.js      which Telegram API ID to use: the one the package ships with, or one entered on the TV
   js/boot.js        which code this launch runs: the package's, or a newer signed version downloaded by the self-update

@@ -369,7 +369,7 @@ var TG = (function () {
     }
     function stem(n) { return String(n || "").replace(/\.[a-z0-9]{2,4}$/i, "").toLowerCase().replace(/[\s._\-\[\]()（）【】]+/g, " ").trim(); }
     /* 字幕文件名里的语言：chs / sc / 简 → 简体，cht / tc / 繁 → 繁体，两个都有 / 双语 → 中英；es / spa / español / latino → 西班牙语，
-     * pt / por / pt-br / português → 葡萄牙语（西语、葡语界面挑字幕文件用，2026-11-29） */
+     * pt / por / pt-br / português → 葡萄牙语，ru / rus / русский → 俄语（这几种界面挑字幕文件用） */
     function subLang(name) {
         var n = stem(name).replace(/\s/g, "."), zh = /(^|\.)(chs|sc|gb|zh-?(hans|cn)|简体?|简中)(\.|$)/.test(n) || /简/.test(name),
             tw = /(^|\.)(cht|tc|big5|zh-?(hant|tw|hk)|繁體?|繁中)(\.|$)/.test(n) || /繁/.test(name),
@@ -378,6 +378,7 @@ var TG = (function () {
         if (zh || tw || en) { return zh ? "简体" : tw ? "繁体" : "英文"; }
         if (/(^|\.)(es|spa|esp|es-?(la|lat|mx|419|es)|spanish|español|espanol|castellano|latino)(\.|$)/.test(n)) { return "西班牙语"; }
         if (/(^|\.)(pt|por|ptbr|pt-?(br|pt)|portuguese|português|portugues|brazilian)(\.|$)/.test(n)) { return "葡萄牙语"; }
+        if (/(^|\.)(ru|rus|russian|русский|рус)(\.|$)/.test(n)) { return "俄语"; }
         return "";
     }
     /* 给这个视频挑字幕文件：文件名同前缀最像（Movie.2001.1080p.mkv ↔ Movie.2001.1080p.chs.srt）；片名在文件名里；

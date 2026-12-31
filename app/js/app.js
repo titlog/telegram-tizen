@@ -465,14 +465,16 @@
     var KIND = { web: T("网页") };
 
     /* 来源栏最上面是「搜索」，最下面是「退出登录」、换界面语言。换语言那一项总带着英文的「Language」（看不懂当前语言的人也认得出），
-     * 按下去是四种语言的菜单，每种用它自己写（openLang） */
-    var LANG_ITEM = { zh: "语言 · Language", en: "Language", es: "Idioma · Language", pt: "Idioma · Language" };
+     * 按下去是几种语言的菜单，每种用它自己写（openLang） */
+    var LANG_ITEM = { zh: "语言 · Language", en: "Language", es: "Idioma · Language", pt: "Idioma · Language", ru: "Язык · Language" };
     function railItems() {
         var sx = { id: "__search", title: S.src && S.src.kind === "search" ? T("搜索：{0}", S.src.query) : T("搜索"), kind: "" };
         var hx = { id: "__history", title: T("播放记录"), kind: "history" };
+        /* 没有看到一半的就没有这一项；藏起来的群里的不算（contRefs），不然多出来的这一项就露了馅 */
+        var cx = contRefs().length || (S.src && S.src.kind === "continue") ? [{ id: "__cont", title: T("继续观看"), kind: "continue" }] : [];
         var a = Accounts.active();
         var lk = lockItem();
-        return [sx, hx].concat(S.sources, lk ? [lk] : [], [{ id: "__acct", title: a.name ? T("账号：{0}", a.name) : T("账号"), kind: "" },
+        return [sx].concat(cx, [hx], S.sources, lk ? [lk] : [], [{ id: "__acct", title: a.name ? T("账号：{0}", a.name) : T("账号"), kind: "" },
                                        { id: "__opts", title: T("设置"), kind: "" },
                                        { id: "__lang", title: LANG_ITEM[I18n.lang] || "Language", kind: "" }]);
     }
@@ -493,7 +495,7 @@
     /* opts.quiet：开机进上次的来源时，要登录的不自动弹登录框（用户 2026-10-02：每次开机都被它挡住），按确认才弹 */
     async function openSource(src, opts) {
         S.src = { id: src.id, title: src.title, kind: src.kind, url: src.url, query: src.query };
-        if (src.kind !== "search" && src.kind !== "history") { Store.setLastSource(S.src); }      // 开机不重新搜一遍、不进播放记录，进上次的群
+        if (!mixedKind(src)) { Store.setLastSource(S.src); }      // 开机不重新搜一遍、不进播放记录，进上次的群
         var g = ++S.gen;
         S.items = []; S.next = undefined; S.total = 0; S.focus = 0; S.gridOff = 0; S.loading = true;
         liveReset(src);
@@ -505,6 +507,7 @@
         if (src.kind === "web") { return openWebList(S.src, g, t0, opts || {}); }
         if (src.kind === "search") { return openSearch(S.src, g, t0); }
         if (src.kind === "history") { return openHistory(g, t0); }
+        if (src.kind === "continue") { return openContinue(g, t0); }
         /* 群里发的网站链接（web.js）跟视频混在一起按时间排。只取最近 40 条带链接的消息，翻页只翻视频 */
         var linksP = TG.links(src.id, 40).catch(function (e) { R("来源「" + Diag.priv(src.title) + "」取链接出错 " + errStr(e)); return []; });
         try {
@@ -608,7 +611,7 @@
      * 搜索结果、播放记录、网页列表不跟（不是一个会话）。 */
     var live = { src: null, why: "", at: 0, last: 0, del: [], busy: false, top: 0 };
     function liveReset(src) {
-        live.src = src && src.kind !== "search" && src.kind !== "history" && src.kind !== "web" ? String(src.id) : null;
+        live.src = src && !mixedKind(src) && src.kind !== "web" ? String(src.id) : null;
         live.why = ""; live.del = [];
         var a = (S.allSources || []).filter(function (x) { return String(x.id) === live.src; })[0];
         live.top = a ? a.top : 0;
@@ -686,15 +689,19 @@
 
     /* ---------- 播放记录 ---------- */
 
-    /* 开始放就记一笔（音乐只记点的那首，自动接下去的不记）。找不回来的不记：自测的假片子、没有消息编号的 */
-    function remember(it) {
-        if (/^selftest:/.test(it.key || "")) { return; }
+    /* 几个会话混在一起的列表，不是一个来源：搜索结果、播放记录、继续观看 */
+    function mixedKind(src) { return !!src && (src.kind === "search" || src.kind === "history" || src.kind === "continue"); }
+
+    /* 开始放就记一笔（音乐只记点的那首，自动接下去的不记）。找不回来的不记（null）：自测的假片子、没有消息编号的 */
+    function refOf(it) {
+        if (/^selftest:/.test(it.key || "")) { return null; }
         var h = { k: it.fileKey || it.key, kind: it.kind === "music" || it.kind === "web" ? it.kind : "video", title: it.title, at: Date.now() };
         if (it.msg && it.msg.chat && it.msg.chat.id && it.msg.id) { h.chat = it.msg.chat.id; h.msg = it.msg.id; }
+        if (it.fileName) { h.file = it.fileName; }
         if (it.kind === "web") { h.url = it.url; h.site = it.site; h.image = it.image || ""; }
-        if (h.kind === "web" ? !h.url : !h.chat) { return; }
-        Store.addHistory(h);
+        return (h.kind === "web" ? h.url : h.chat) ? h : null;
     }
+    function remember(it) { var h = refOf(it); if (h) { Store.addHistory(h); } }
 
     async function openHistory(g, t0) {
         var refs = Store.history(), r;
@@ -714,6 +721,64 @@
         R("播放记录 " + Math.round(performance.now() - t0) + "ms，记了 " + refs.length + " 条，找回 " + S.items.length + " 个" + (r.missing ? "（" + r.missing + " 个消息没了）" : ""));
         renderGrid();
         if (!S.items.length) { $("empty").innerHTML = T("还没有放过什么。<br>放过的视频、网页链接和歌会记在这里，最近的在前。"); }
+    }
+
+    /* ---------- 继续观看（2026-12-31）：看到一半的，和看完一集之后的下一集，最近看的在前 ----------
+     * 不另外记：从播放记录（哪个会话的哪条消息）和看到哪里（Store.getProgress）推出来。20 秒以内的不算（play() 也是从头放）。
+     * 一部剧只列最近看的那一集；下一集是看完上一集时找到、记下的（noteNext）。藏起来的群里的不列（shown），这一项也就不会因为它们冒出来。 */
+    function inCont(k) { var p = Store.getProgress(k); return !!(p && !p.done && !p.off && p.t > 20); }
+    function seriesKey(h) {
+        var e = episodeOf({ title: h.title, fileName: h.file || h.fileName });
+        return e ? (h.kind === "web" ? h.site : h.chat || (h.msg && h.msg.chat && h.msg.chat.id)) + "|" + e.series : "";
+    }
+    function contRefs() {
+        var list = Store.history().filter(function (h) { return h.kind !== "music" && inCont(h.k); })
+            .map(function (h) { return Object.assign({}, h, { at: Store.getProgress(h.k).at }); });
+        Store.upNexts().forEach(function (h) {
+            var p = Store.getProgress(h.k);
+            if (!(p && (p.done || p.off || p.t > 20))) { list.push(Object.assign({}, h, { next: true })); }
+        });
+        var seen = {};
+        return list.filter(function (h) { return !h.chat || shown(h.chat); }).sort(function (a, b) { return b.at - a.at; }).filter(function (h) {
+            var s = seriesKey(h);
+            if (seen[h.k] || (s && seen["|" + s])) { return false; }
+            seen[h.k] = true;
+            if (s) { seen["|" + s] = true; }
+            return true;
+        }).slice(0, 60);
+    }
+    async function openContinue(g, t0) {
+        var refs = contRefs(), r;
+        try { r = await TG.byRefs(refs); }
+        catch (e) {
+            if (g !== S.gen) { return; }
+            S.loading = false;
+            R("继续观看出错 " + errStr(e));
+            $("empty").innerHTML = T("读不到看了一半的片子：{0}<br>按确认重试", esc(errStr(e))) + reportHtml(240);
+            return;
+        }
+        if (g !== S.gen) { return; }
+        var next = {};
+        refs.forEach(function (h) { if (h.next) { next[h.k] = true; } });
+        S.loading = false;
+        S.items = withDur(r.items).filter(itemShown);
+        S.items.forEach(function (it) { it.upNext = !!next[it.fileKey]; });
+        S.total = S.items.length;
+        R("继续观看 " + Math.round(performance.now() - t0) + "ms，" + S.items.length + " 个" + (Object.keys(next).length ? "（下一集 " + Object.keys(next).length + " 个）" : "") + (r.missing ? "（" + r.missing + " 个消息没了）" : ""));
+        if (!S.items.length) {
+            /* 拿掉了最后一部、最后一部看完了：别把人晾在空页面上，回到上次看的群（用户在电视上看到的，2026-12-31）。来源栏里这一项也跟着没了 */
+            var l = Store.lastSource(), back = S.sources.filter(function (s) { return l && s.id === l.id; })[0] || S.sources.filter(function (s) { return s.kind !== "web"; })[0];
+            if (back) { R("继续观看空了，回到来源「" + Diag.priv(back.title) + "」"); return openSource(back); }
+        }
+        renderGrid();
+        if (!S.items.length) { $("empty").innerHTML = T("没有看到一半的片子了。"); }
+    }
+    /* 看完了 it：下一集（nx）记进「继续观看」，没有就把这部剧的拿掉 */
+    function noteNext(it, nx) {
+        var h = refOf(it), s = h && h.kind !== "music" && seriesKey(h);
+        if (!s) { return; }
+        var n = nx && refOf(nx);
+        Store.setUpNext(s, n);
     }
 
     /* ---------- 搜索（所有会话里的视频）---------- */
@@ -932,7 +997,7 @@
         renderRail();
         var first = S.sources.filter(function (x) { return x.kind !== "web"; })[0] || S.sources[0];
         if (!S.src) { if (first) { openSource(first); } return; }
-        if (S.src.kind === "search" || S.src.kind === "history") { openSource(S.src); return; }
+        if (mixedKind(S.src)) { openSource(S.src); return; }
         if (shown(S.src.id)) { return; }
         if (first) { openSource(first); return; }
         S.gen++;
@@ -966,6 +1031,7 @@
         if (S.fwd) { closeFwd(); }
         if (S.showPick) { closeShow(true); }
         if (S.srcMenu) { closeSrcMenu(); }
+        if (S.film && !itemShown(S.film.it)) { closeFilm(); }
         if (S.screen === "player" && S.playing && !itemShown(S.playing)) { R("正在放的是藏起来的群里的，关掉"); finishPlayback(false); }
         if (S.mu.item && !itemShown(S.mu.item)) {
             stopMusic("藏起来的收回去了");
@@ -1417,11 +1483,12 @@
         var what = mu ? [it.performer, (it.ext || "").toUpperCase(), fmtSize(it.size)].filter(Boolean).join(" · ") :
             it.kind === "web" ? T("网页 · {0}", it.site) : (ext ? ext[1].toUpperCase() + " · " : "") + fmtSize(it.size);
         /* 搜索结果、播放记录：写是哪个群的；播放记录的日期是放的那天 */
-        var mixedSrc = S.src && (S.src.kind === "search" || S.src.kind === "history");
+        var mixedSrc = mixedKind(S.src);
         var meta = [mixedSrc ? it.chatTitle : "", what, fmtDate(it.playedAt ? new Date(it.playedAt) : it.date)].filter(Boolean).join(" · ");
         var now = mu && S.mu.item && S.mu.item.fileKey === it.fileKey;
         if (p && p.done) { meta = T("看完了 · {0}", meta); }
         else if (p && p.t > 0) { meta = T("看到 {0} · {1}", fmtTime(p.t), meta); }
+        else if (it.upNext) { meta = T("下一集 · {0}", meta); }
         return "<div class='card' id='c" + i + "' style='left:" + x + "px;top:" + y + "px'>" +
             "<div class='thumb" + (th && (th.kind === "poster" || th.kind === "art") ? " hasposter" : "") + "'><div class='ph' style='" + phStyle(it.title) + "'><span>" + esc(it.title) + "</span></div>" + (th && th.url ? coverHtml(it, th) : "") +
             (now ? "<div class='now'>" + esc(T("♪ 正在放")) + "</div>" : "") +
@@ -1824,7 +1891,7 @@
     }
 
     /* 网慢的提示：这次播放出画面之后真卡了第二次（不算跳转），或者一次卡了 8 秒还没走，而 Telegram 又转好了小得多的一档 H.264 ——
-     * 提示一次可以换（长按确认的「清晰度」）。清晰度菜单藏在长按确认里，网慢的人不知道有 */
+     * 提示一次可以换（↓ 菜单里的「清晰度」），不说的话网慢的人不知道有 */
     function noteStall(n) {
         if (!S.playing || !S.shown || S.slowHinted || !(n === "long" || +n >= 2)) { return; }
         var it = S.playing, cur = S.alt ? S.alt.size : it.size;
@@ -1832,7 +1899,7 @@
         if (!a) { return; }
         S.slowHinted = true;
         R("卡了（" + n + "），提示可以换小一档：" + altName(a));
-        toast(T("网速慢：长按确认可以换成 Telegram 转好的 {0}", a.w + "x" + a.h), 8000);
+        toast(T("网速慢：按 ↓ 可以换成 Telegram 转好的 {0}", a.w + "x" + a.h), 8000);
     }
 
     /* opts.reopen：同一部片在当前位置重开（换音轨），字幕、菜单的状态留着 */
@@ -1859,7 +1926,7 @@
         /* 上一部冻住时改回了 1 倍（onFreeze）：新的一部照存的速度放 */
         if (!again && S.rate !== Store.rate()) { R("播放速度回到存的 " + rateText(Store.rate()) + "（上一部改回过 " + rateText(S.rate) + "）"); S.rate = Store.rate(); applyRate(""); }
         var p = Store.getProgress(it.fileKey);
-        var startAt = again ? opts.startAt : p && !p.done && p.t > 20 ? p.t : 0;
+        var startAt = again ? opts.startAt : opts.from !== undefined ? opts.from : p && !p.done && p.t > 20 ? p.t : 0;      // from：影片信息里选的「从头放」
         S.startAt = startAt;
         /* 放哪一档：这次指定的（菜单、自动改放）→ 换音轨重开的照旧 → 新放的用这部片子记下的（没记就是原画） */
         if (opts.alt !== undefined) { S.alt = opts.alt; }
@@ -1962,7 +2029,7 @@
             R("解析 " + Math.round(r.ms) + "ms（" + r.how + "）→ mp4 " + Diag.priv(Web.host(r.url)));
             return Web.httpSource(r.url, r.size).then(function (src) {
                 if (S.playing !== it) { return null; }
-                R("MP4 走播放引擎：" + fmtSize(src.size) + "，探 " + src.probeMs + "ms" + (src.redirected ? "，跳到 " + Diag.priv(Web.host(src.redirected)) : "") + (src.sizeFrom ? "，大小取自" + src.sizeFrom : ""));
+                R("MP4 走播放引擎：" + fmtSize(src.size) + "，探 " + src.probeMs + "ms" + (src.asked > 1 ? "（问了 " + src.asked + " 次）" : "") + (src.redirected ? "，跳到 " + Diag.priv(Web.host(src.redirected)) : "") + (src.sizeFrom ? "，大小取自" + src.sizeFrom : ""));
                 openMse(it, src, startAt, {}, false);
                 return null;
             }, function (e) {
@@ -2017,7 +2084,7 @@
     var owedUpdate = false;
     /* 主页上开着的是搜索结果或播放记录：开机不会回到它们（setLastSource 不记），重新加载就丢了 —— 那是观众自己挑的，不替他换掉
      * （照 bilibili 的规矩，搜索、「我的」不动）。 */
-    function homeKeepsList() { return !!(S.src && (S.src.kind === "search" || S.src.kind === "history")); }
+    function homeKeepsList() { return mixedKind(S.src); }
     /* 网络通了、还停在主页、观众没开始用（grace 毫秒以内按的键不算：退出播放那一下网是通的，一两秒就换）才重新加载；不然欠到下次退出播放 */
     function takeUpdate(why, grace) {
         try {
@@ -2044,6 +2111,13 @@
             updateFocus();
         }
         if (ended) { toast(T("看完了")); }
+        else { filmHint(it); }
+        /* 剩一点片尾就退出来的也算看完：下一集记进「继续观看」（放到头的 onEnded 里记过了）。正开着「继续观看」的话，看完的换成下一集 */
+        var p = Store.getProgress(it.fileKey), done = !!(p && p.done);
+        var noted = done && !ended && episodeOf(it) ? findNext(it).then(function (nx) { noteNext(it, nx); }) : Promise.resolve();
+        noted.catch(function (e) { R("记下一集出错 " + errStr(e)); }).then(function () {
+            if (done && S.screen === "home" && S.src && S.src.kind === "continue") { openSource(S.src); }
+        });
     }
 
     /* known：电视的限制（解不了的格式、太高的 H.264），说清楚就好：不放留 issue 的码、不当出事上传 */
@@ -2105,13 +2179,14 @@
     function isEn(x) { return /^(eng|en)\b/i.test(x.lang || "") || /english|英/i.test(x.name || ""); }
     function isEs(x) { return /^(spa|es)\b/i.test(x.lang || "") || /español|espanol|spanish|castellano|latino|西班牙/i.test(x.name || ""); }
     function isPt(x) { return /^(por|pt)\b/i.test(x.lang || "") || /portugu|brasil|brazil|葡/i.test(x.name || ""); }
-    /* 「看得懂的语言」跟界面走：中文界面 = 中文，英文界面 = 英文，西语、葡语同样 */
-    var MINE = { zh: isZh, en: isEn, es: isEs, pt: isPt };
+    function isRu(x) { return /^(rus|ru)\b/i.test(x.lang || "") || /русск|russian|俄/i.test(x.name || ""); }
+    /* 「看得懂的语言」跟界面走：中文界面 = 中文，英文界面 = 英文，西语、葡语、俄语同样 */
+    var MINE = { zh: isZh, en: isEn, es: isEs, pt: isPt, ru: isRu };
     function isMine(x) { return (MINE[I18n.lang] || isEn)(x); }
     /* 群里的字幕文件：文件名里看出来的语言（tg.js 的 subLang）是不是看得懂的。中文界面照旧「不是外文就行」（简体、繁体、中英、没写的） */
-    var MINE_FILE = { zh: function (l) { return l !== "英文" && l !== "西班牙语" && l !== "葡萄牙语"; },
+    var MINE_FILE = { zh: function (l) { return l !== "英文" && l !== "西班牙语" && l !== "葡萄牙语" && l !== "俄语"; },
                       en: function (l) { return l === "英文" || l === "中英"; },
-                      es: function (l) { return l === "西班牙语"; }, pt: function (l) { return l === "葡萄牙语"; } };
+                      es: function (l) { return l === "西班牙语"; }, pt: function (l) { return l === "葡萄牙语"; }, ru: function (l) { return l === "俄语"; } };
     var CODEC = { "ac-3": "杜比 AC-3", "ec-3": "杜比 E-AC-3", opus: "Opus", flac: "FLAC", "mp4a.6B": "MP3", "mp4a.69": "MP3" };
     function codecName(c) { c = String(c || ""); return CODEC[c] ? T(CODEC[c]) : /^mp4a\.40/.test(c) ? "AAC" : c.replace(/^A_/, ""); }
     function paren(x) { return I18n.lang === "zh" ? "（" + x + "）" : " (" + x + ")"; }
@@ -2179,13 +2254,13 @@
         var forced = emb.filter(function (t) { return t.isForced; })[0];
         if (forced) { applySub(forced.key, "强制字幕"); return; }
         var cur = S.tracks && S.tracks.audio.filter(function (a) { return a.current; })[0];
-        if (cur && isMine(cur)) { if (emb.length || ss.files.length) { toast(T("有字幕，长按确认键可以打开"), 4000); } return; }
+        if (cur && isMine(cur)) { if (emb.length || ss.files.length) { toast(T("有字幕，按 ↓ 可以打开"), 4000); } return; }
         var mine = emb.filter(isMine), pick = mine.filter(function (t) { return t.isDefault; })[0] || mine[0];
         if (pick) { applySub(pick.key, "看得懂的（" + I18n.lang + "）字幕"); return; }
         /* 字幕文件：没写语言的也算（群里发的多半就是群里人看得懂的） */
         var f = ss.files[0], fl = f && f.lang;
         if (f && f.score >= 3 && (!fl || (MINE_FILE[I18n.lang] || MINE_FILE.en)(fl))) { applySub("f:" + f.name, "名字对得上的字幕文件"); return; }
-        if (emb.length || ss.files.length) { toast(T("有字幕，长按确认键可以选"), 4000); }
+        if (emb.length || ss.files.length) { toast(T("有字幕，按 ↓ 可以选"), 4000); }
     }
 
     /* why 有值 = 自动选的（不记）；没有 = 用户在菜单里选的（记下来，下次这部片子直接用） */
@@ -2611,7 +2686,7 @@
         if (S.subR) { S.subR.sample(""); }
     }
 
-    /* ---------- 菜单（播放时长按确认键）---------- */
+    /* ---------- 菜单（播放时按 ↓，或者长按确认键）---------- */
 
     S.menu = null;
     function menuRows() {
@@ -2673,10 +2748,11 @@
         /* 先显示再画：藏着（display: none）的时候量不出行的位置，打勾的那行在下面也不往上滚 —— 菜单上面多了播放速度、画面两组之后，
          * 打开时光标落在屏幕外（2026-12-27，README 截图里看出来的） */
         $("menu").classList.add("on");
+        $("player").classList.add("menuon");      // 浮层右下角的按键说明正好在菜单底下，叠在一起看不清：先收起来
         drawMenu();
         $("toast").style.display = "none";      // 提示条在上方正中，会压在菜单的标题上
     }
-    function closeMenu() { S.menu = null; styleOff(); $("menu").classList.remove("on"); }
+    function closeMenu() { S.menu = null; styleOff(); $("menu").classList.remove("on"); $("player").classList.remove("menuon"); }
     function drawMenu() {
         var m = S.menu, html = "";
         m.rows.forEach(function (x, i) {
@@ -2747,7 +2823,7 @@
             drawFwd();
         });
     }
-    function fwdFromMenu() { closeMenu(); openFwd(S.playing, "长按确认的菜单"); }
+    function fwdFromMenu() { closeMenu(); openFwd(S.playing, "播放时的菜单"); }
     function closeFwd() { S.fwd = null; $("fwd").classList.remove("on"); }
     var FWD_ROWS = 8;       // 一屏几行（#fwd-wrap 的高度 / 每行 84px）
     function drawFwd() {
@@ -2852,13 +2928,35 @@
             await loadMore();
             nx = nextEpisodeLoaded(it);
         }
+        /* 从搜索结果、播放记录、继续观看里放的：列表里多半没有下一集，到它所在的会话里找 */
+        if (!nx && mixedKind(S.src) && it.kind !== "web" && episodeOf(it)) { nx = await nextInChat(it); }
         return nx;
+    }
+    /* 新的在前：翻到这一集那页（再多翻一页，有的群倒着发），最多 5 页。读不到就当没有 */
+    async function nextInChat(it) {
+        var chat = it.msg && it.msg.chat && it.msg.chat.id, me = episodeOf(it), best = null, bestEp = Infinity, cur, past = 0;
+        if (!chat) { return null; }
+        try {
+            for (var i = 0; i < 5 && past < 2; i++) {
+                var page = await TG.videos(chat, cur, 40);
+                page.items.forEach(function (x) {
+                    var e = x.kind !== "music" && episodeOf(x);
+                    if (e && e.series === me.series && e.ep > me.ep && e.ep < bestEp) { best = x; bestEp = e.ep; }
+                });
+                if (past || page.items.some(function (x) { return x.key === it.key || x.fileKey === it.fileKey; })) { past++; }
+                if (bestEp === me.ep + 1 || (best && past) || !page.next) { break; }
+                cur = page.next;
+            }
+            R("到会话里找下一集：" + (best ? "找到「" + Diag.priv(best.title) + "」" : "没有") + "（翻了 " + Math.min(i + 1, 5) + " 页）");
+        } catch (e) { R("到会话里找下一集出错 " + errStr(e)); }
+        return best;
     }
 
     function onEnded() {
         var it = S.playing;
         if (!it) { return; }
         findNext(it).then(function (nx) {
+            noteNext(it, nx);
             if (S.playing !== it) { return; }
             if (!nx) { finishPlayback(true); return; }
             R("放完了，下一集「" + Diag.priv(nx.title) + "」");
@@ -2901,7 +2999,7 @@
      * 按住的时间决定每一下的步长。 */
     var STEPS = {
         small: { at: [0, 1, 2, 3, 5], step: [15, 30, 60, 120, 300] },      // ← →（按一下 15 秒，用户 2026-10-02；原来 10 秒）
-        big: { at: [0, 1, 2, 3, 5], step: [60, 120, 300, 600, 900] }       // ↑ ↓ / 快进快退键
+        big: { at: [0, 1, 2, 3, 5], step: [60, 120, 300, 600, 900] }       // 遥控器的快进 / 快退键
     };
     var hold = { key: 0, start: 0, last: 0 };
     function stepFor(k, table) {
@@ -2967,6 +3065,7 @@
                 /* 群、频道、网页列表：松开时打开，按住 650ms 开小菜单「在来源栏里藏起来」（issue #14 跟进）。按住时的自动重复不算新的一下 */
                 if (railHold) { return; }
                 var h = railHold = { s: s, at: Date.now(), fired: false };
+                if (s.id === "__history" || s.id === "__cont") { return; }      // 不是群，没什么可藏的：按住也照常在松开时打开
                 h.timer = setTimeout(function () {
                     /* 还按着：这一下的自动重复不能落到菜单上（不然一按住就藏了），等松开 */
                     if (railHold === h && S.screen === "home" && S.zone === "rail") { h.fired = true; S.okSwallow = true; openSrcMenu(s); }
@@ -2979,16 +3078,128 @@
             else if (k === 37) { toRail(); }
             return;
         }
+        if (gridHold && k !== 13) { clearTimeout(gridHold.timer); gridHold = null; }
         if (k === 37) {
             if (S.focus % COLS === 0) { toRail(); return; }
             S.focus--;
         } else if (k === 39) { if (S.focus + 1 < n && (S.focus + 1) % COLS) { S.focus++; } }
         else if (k === 38) { if (S.focus >= COLS) { S.focus -= COLS; } }
         else if (k === 40) { S.focus = Math.min(n - 1, S.focus + COLS); }
-        else if (k === 13) { S.enterArmed = false; play(S.items[S.focus]); return; }
+        else if (k === 13) { gridDown(S.items[S.focus]); return; }
         else if (FWD_KEYS[k]) { openFwd(S.items[S.focus], "网格上按 " + FWD_KEYS[k]); return; }
         else { return; }
         updateFocus();
+    }
+
+    /* 卡片上的确认键：短按放，按住 650ms 打开影片信息（2026-12-31）。松开才放 —— 和来源栏、播放器里一样；按住时的自动重复不算新的一下 */
+    var gridHold = null;
+    function gridDown(it) {
+        if (gridHold || !it) { return; }
+        var h = gridHold = { it: it, fired: false };
+        if (it.kind === "music") { return; }
+        h.timer = setTimeout(function () {
+            if (gridHold === h && S.screen === "home" && S.zone === "grid" && !S.fwd) { h.fired = true; S.okSwallow = true; openFilm(it); }
+        }, LONG_MS);
+    }
+    function gridRelease() {
+        var h = gridHold;
+        gridHold = null;
+        clearTimeout(h.timer);
+        if (h.fired || S.screen !== "home" || S.zone !== "grid" || S.items.indexOf(h.it) < 0) { return; }
+        play(h.it);
+    }
+
+    /* ---------- 影片信息（2026-12-31）：海报、评分、简介、演职员，下面一排按钮 ----------
+     * 数据从 film.js 来（维基），频道说明文字里写了的豆瓣评分、简介优先。查不到、不该查的（短片、一集一集的剧）写频道的说明文字。
+     * 从头放、转发、从「继续观看」里拿掉都在这里。返回回到网格。 */
+    S.film = null;
+    var SCORE = { imdb: "IMDb", rt: T("烂番茄"), mc: "Metacritic" };
+    function filmRows(it) {
+        var p = Store.getProgress(it.fileKey), half = p && !p.done && p.t > 20, rows = [];
+        rows.push(half ? { id: "play", label: T("从 {0} 接着看", fmtTime(p.t)) } : { id: "play", label: T("播放") });
+        if (half) { rows.push({ id: "start", label: T("从头放") }); }
+        if (it.kind !== "web") { rows.push({ id: "fwd", label: T("转发") }); }
+        if (contRefs().some(function (h) { return h.k === it.fileKey; })) { rows.push({ id: "drop", label: T("从「继续观看」里拿掉") }); }
+        return rows;
+    }
+    function openFilm(it) {
+        var f = S.film = { it: it, focus: 0, rows: filmRows(it), info: null, state: "" };
+        S.screen = "film";
+        /* 网页链接、当文件发的没有时长：放过一次就知道了 */
+        var len = it.duration || (Store.getProgress(it.fileKey) || {}).d || 0;
+        if (Film.likely(Object.assign({}, it, { duration: len })) && !episodeOf(it)) {
+            var t0 = performance.now();
+            f.state = "busy";
+            Film.info(it).then(function (r) {
+                R("影片信息「" + Diag.priv(it.title) + "」" + Math.round(performance.now() - t0) + "ms：" + (r ? Diag.priv(r.wiki) + "，演员 " + r.cast.length + "，评分 " + r.scores.length + (r.art ? "，有海报" : "") : "维基上没有对得上的"));
+                f.info = r;
+                f.state = r ? "" : "none";
+            }, function (e) {
+                R("影片信息「" + Diag.priv(it.title) + "」出错 " + errStr(e));
+                f.state = "fail";
+            }).then(function () { if (S.film === f) { drawFilm(); } });
+        } else { R("影片信息「" + Diag.priv(it.title) + "」：只写频道的说明" + (episodeOf(it) ? "（一集一集的剧）" : "")); }
+        drawFilm();
+        $("film").classList.add("on");
+    }
+    function closeFilm() {
+        if (S.film && S.film.url) { URL.revokeObjectURL(S.film.url); }
+        S.film = null;
+        $("film").classList.remove("on");
+        if (S.screen === "film") { S.screen = "home"; }
+        pumpCover();
+    }
+    function drawFilm() {
+        var f = S.film, it = f.it, r = f.info, own = it.caption && Film.plot(it.caption);
+        /* 左边：查到的海报 → 卡片上的封面 → 片名卡片 */
+        if (r && r.art && !f.url) { f.url = URL.createObjectURL(new Blob([r.art.bytes], { type: r.art.mime })); }
+        var th = S.thumbs[it.fileKey], src = f.url || (th && th.url) || "", tall = !!f.url || !!(th && th.kind === "poster");
+        $("film").classList.toggle("tall", tall);
+        $("fi-art").innerHTML = "<div class='ph' style='" + phStyle(it.title) + "'><span>" + esc(it.title) + "</span></div>" + (src ? "<img src='" + src + "'>" : "");
+        $("fi-title").textContent = (r && r.name) || it.title;
+        var dur = it.duration || (Store.getProgress(it.fileKey) || {}).d || 0, year = (r && r.year) || it.info.year;
+        $("fi-meta").textContent = [year, r && r.genres.join(" / "), dur ? fmtTime(dur) : ""].filter(Boolean).join("　·　");
+        var sc = (it.info.rating ? [{ name: T("豆瓣"), v: it.info.rating }] : []).concat(((r && r.scores) || []).map(function (s) { return { name: SCORE[s.by], v: s.v }; }));
+        $("fi-scores").innerHTML = sc.map(function (s) { return "<span class='sc'><b>" + esc(s.v) + "</b>" + esc(s.name) + "</span>"; }).join("");
+        var said = String(it.caption || "").replace(/https?:\/\/\S+/g, "").replace(/\n{2,}/g, "\n").trim();
+        $("fi-text").textContent = own || (r && r.text) || (f.state === "busy" ? T("正在找这部片子的介绍…") : said || T("没有这部片子的介绍。"));
+        $("fi-text").classList.toggle("dim", !own && !(r && r.text) && (f.state === "busy" || !said));
+        var who = function (k, list) { return list && list.length ? "<div><span class='k'>" + esc(k) + "</span>" + list.map(function (n) { return "<span class='n'>" + esc(n) + "</span>"; }).join("") + "</div>" : ""; };
+        $("fi-people").innerHTML = who(T("导演"), r ? r.directors : it.info.director ? [it.info.director] : []) + who(T("演员"), r && r.cast);
+        $("fi-file").textContent = [it.width && it.height ? it.width + "×" + it.height : "", it.kind === "web" ? T("网页 · {0}", it.site) : fmtSize(it.size), it.chatTitle || "", it.date ? fmtDate(it.date) : ""].filter(Boolean).join("　·　");
+        $("fi-btns").innerHTML = f.rows.map(function (b, i) { return "<div class='fb" + (i === f.focus ? " focus" : "") + "'>" + esc(b.label) + "</div>"; }).join("");
+        $("fi-src").textContent = r ? T("海报、演职员和评分来自维基百科、维基数据") : f.state === "fail" ? T("这会儿查不到影片资料，过一会儿再打开试试") : "";
+    }
+    function filmKey(k) {
+        var f = S.film, it = f.it;
+        if (k === 10009) { closeFilm(); return; }
+        if (k === 37 || k === 39) { f.focus = Math.max(0, Math.min(f.rows.length - 1, f.focus + (k === 39 ? 1 : -1))); drawFilm(); return; }
+        if (FWD_KEYS[k]) { if (it.kind !== "web") { openFwd(it, "影片信息里按 " + FWD_KEYS[k]); } return; }
+        if (k !== 13) { return; }
+        var id = f.rows[f.focus].id;
+        if (id === "fwd") { openFwd(it, "影片信息"); return; }
+        S.okSwallow = true;
+        if (id === "drop") {
+            var h = contRefs().filter(function (x) { return x.k === it.fileKey; })[0];
+            if (h && h.next) { Store.setUpNext(h.series, null); }
+            Store.dropCont(it.fileKey);
+            R("从「继续观看」里拿掉一个" + (h && h.next ? "（下一集）" : ""));
+            closeFilm();
+            toast(T("从「继续观看」里拿掉了，再放一次会回来"), 4000);
+            if (S.src && S.src.kind === "continue") { openSource(S.src); }
+            return;
+        }
+        closeFilm();
+        S.enterArmed = false;      // 这一下还按着：别在播放器里算成按住开菜单
+        play(it, id === "start" ? { from: 0 } : undefined);
+    }
+    /* 第一次从片子里退出来时说一声有这一页（只说一次） */
+    function filmHint(it) {
+        try {
+            if (it.kind === "music" || localStorage.getItem("tg.filmHint.v1")) { return; }
+            localStorage.setItem("tg.filmHint.v1", "1");
+        } catch (e) { return; }
+        toast(T("在片子上按住确认键，可以看影片信息、从头放"), 6000);
     }
 
     var railHold = null;
@@ -3061,6 +3272,7 @@
     S.enterArmed = true;
     document.addEventListener("keyup", function (e) {
         if (e.keyCode === 13 && railHold) { railRelease(); }
+        if (e.keyCode === 13 && gridHold) { gridRelease(); }
         if (e.keyCode === 13) { S.okSwallow = false; }
         if (e.keyCode === 13 && !enterHold) { S.enterArmed = true; }
         if (e.keyCode !== 13 || !enterHold) { return; }
@@ -3073,6 +3285,7 @@
     window.addEventListener("blur", function () {
         if (enterHold) { clearTimeout(enterHold.timer); enterHold = null; }
         if (railHold) { clearTimeout(railHold.timer); railHold = null; }
+        if (gridHold) { clearTimeout(gridHold.timer); gridHold = null; }
     });
 
     function playerKey(k) {
@@ -3100,8 +3313,11 @@
         }
         else if (k === 37) { nudge(-stepFor(k, "small")); }
         else if (k === 39) { nudge(stepFor(k, "small")); }
-        else if (k === 38 || k === 417) { nudge(stepFor(k, "big")); }
-        else if (k === 40 || k === 412) { nudge(-stepFor(k, "big")); }
+        else if (k === 417) { nudge(stepFor(k, "big")); }
+        else if (k === 412) { nudge(-stepFor(k, "big")); }
+        /* 下键开菜单（2026-12-31，用户：左右上下都是快进快退、菜单要长按才出来，不合理；YouTube、我们的哔哩哔哩都是下键出来）。
+         * 以前 ↑↓ 也是快进快退（一下 1 分钟）—— 左右键按住越来越快，用不着第二套。长按确认照旧也开。上键只把进度条叫出来 */
+        else if (k === 40) { openMenu(); }
         else { showOverlay(); hideOverlaySoon(); }
     }
 
@@ -3122,6 +3338,7 @@
         if (S.screen === "opts") { optsKey(k); e.preventDefault(); return; }
         if (S.screen === "show") { showKey(k); e.preventDefault(); return; }
         if (S.screen === "srcmenu") { srcMenuKey(k); e.preventDefault(); return; }
+        if (S.screen === "film") { filmKey(k); e.preventDefault(); return; }
         if (S.screen === "home") { homeKey(k); e.preventDefault(); }
         else if (S.screen === "player") { playerKey(k); e.preventDefault(); }
         else if (S.screen === "music") { musicKey(k); e.preventDefault(); }

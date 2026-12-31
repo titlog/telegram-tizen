@@ -28,15 +28,15 @@ var Boot = (function () {
     var SHELL = 1;
 
     /* 安装包的版本，给没有 tizen.application 的引擎（桌面浏览器）用。tools/update-verify.mjs 卡着它和 config.xml 一致。 */
-    var PACKAGED_FALLBACK = "1.5.2";
+    var PACKAGED_FALLBACK = "1.6.0";
 
     /* ECDSA P-256 公钥，SPKI，base64。tools/update-key.mjs 写进来；私钥永远不进仓库。 */
     var PUBKEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEE9Z+Uan4otX60X0tFBnW0SeeG9d3GWpAiSJ1Mbk5dygmDUiO+UGhz5hNArZx6/pRtqLERnErGWAWFnrDsCAlDw==";
 
     /* 安装包的加载顺序，排在 config.js（它有自己的标签：deploy.sh 改写它）和这个文件之后。更新包带着自己的一份，所以一个版本
      * 可以加文件。tg.bundle.js、vendor/hls.min.js、sites.local.js 不在更新包里，永远从安装包读（tools/update-lib.mjs 的 PACKAGED）。 */
-    var SCRIPTS = ["diag.js", "log.js", "i18n.js", "lang-es.js", "lang-pt.js", "accounts.js", "apikey.js", "tg.bundle.js", "mp4.js", "mkv.js", "ts.js", "frag.js", "player.js",
-                   "vendor/hls.min.js", "web.js", "sites.js", "sites.local.js", "tg.js", "flac.js", "music.js", "store.js", "cover.js", "subs.js", "update.js", "app.js", "selftest.js"];
+    var SCRIPTS = ["diag.js", "log.js", "i18n.js", "lang-es.js", "lang-pt.js", "lang-ru.js", "accounts.js", "apikey.js", "tg.bundle.js", "mp4.js", "mkv.js", "ts.js", "frag.js", "player.js",
+                   "vendor/hls.min.js", "web.js", "sites.js", "sites.local.js", "tg.js", "flac.js", "music.js", "store.js", "film.js", "cover.js", "subs.js", "update.js", "app.js", "selftest.js"];
 
     var K_BUNDLE = "tg.update.bundle", K_META = "tg.update.meta",
         K_BOOTING = "tg.update.booting", K_BAD = "tg.update.bad";

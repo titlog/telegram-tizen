@@ -541,16 +541,22 @@ var Web = (function () {
      * 节点那边不行了再回原地址。读：从 offset 所在的那块起一个请求读到尾，切成 Player.CH 一块，每块交出去之前等 throttle
      * （背压：播放器够了就停在那，TCP 跟着停）。 */
     async function httpSource(url, sizeHint) {
-        var t0 = performance.now(), ac = new AbortController(), timer = setTimeout(function () { ac.abort(); }, 15000), r;
-        try { r = await fetch(url, { headers: { Range: "bytes=0-0" }, signal: ac.signal }); }
-        catch (e) { throw new Error(ac.signal.aborted ? tx("{0} 秒没回", 15) : errStr(e)); }
-        finally { clearTimeout(timer); }
+        var t0 = performance.now(), r = null, ac, timer, wait = [8000, 15000];
+        /* 没回应就再问一次（2026-12-31，电视自测：archive.org 平时 0.4–1 秒答，有一次 15 秒没答、下一次又是 1 秒；同一轮里马上重开 10 次都正常，
+         * 不是连接没断或者缓存加锁）。以前一次没答就交给 video.src —— 电视上放不了网上的 MP4，观众看到的是「放不了」 */
+        for (var k = 0; k < wait.length && !r; k++) {
+            ac = new AbortController();
+            timer = setTimeout(ac.abort.bind(ac), wait[k]);
+            try { r = await fetch(url, { headers: { Range: "bytes=0-0" }, signal: ac.signal }); }
+            catch (e) { if (k === wait.length - 1) { throw new Error(ac.signal.aborted ? tx("{0} 秒没回", wait[k] / 1000) : errStr(e)); } }
+            finally { clearTimeout(timer); }
+        }
         if (r.status !== 206) { throw new Error("HTTP " + r.status); }
         var m = /\/(\d+)\s*$/.exec(r.headers.get("content-range") || ""), size = m ? +m[1] : +sizeHint || 0;
         if (!size) { throw new Error(tx("不知道文件多大")); }
         var at = r.url || url, CH = Player.CH;
         return {
-            size: size, probeMs: Math.round(performance.now() - t0), redirected: at !== url ? at : "", sizeFrom: m ? "" : "接口",
+            size: size, probeMs: Math.round(performance.now() - t0), asked: k, redirected: at !== url ? at : "", sizeFrom: m ? "" : "接口",
             stream: function (offset, signal, throttle) {
                 var start = Math.floor(offset / CH) * CH;
                 async function* gen() {

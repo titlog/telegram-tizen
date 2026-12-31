@@ -198,56 +198,10 @@ var Cover = (function () {
         return c ? { url: URL.createObjectURL(new Blob([c.bytes], { type: c.mime || "image/jpeg" })), kind: c.kind || "frame", meta: c.meta || {} } : null;
     }
 
-    /* ---------- 电影海报：维基百科 ---------- */
-
-    /* 片名里的版本、画质字样去掉（「黑鹰坠落 国语 高清」→「黑鹰坠落」） */
-    var NOISE = /(国语|粤语|国粤|中字|中英字幕|中英双字|双语|字幕|高清|超清|蓝光|原盘|4K|2160P|1080P|720P|HDR10|HDR|HD|BD|DV|杜比视界|杜比|未删减|完整版|加长版|导演剪辑版|剪辑版|修复版|典藏版|电影|无水印)/gi;
-
-    /* 维基百科：豆瓣对这边的请求回空、iTunes 搜不到、TMDB 要 key，维基中文 / 英文的电影词条带海报。
-     * 判据（2026-10-01 在 Mac 上对 10 部片调出来的）：搜「片名 年份 电影」取前 3 条，要「有图 + 是电影 + 标题或简介里有片名」
-     * （简介转成简体，常写「…译作《黑鹰坠落》」—— 词条标题是另一个译名「黑鷹計劃」也认得出）；标题里有片名的优先于只在简介里提到的
-     * （「让子弹飞」不然会配成演员周韵）。第一版只看搜索排名，2026 年的新片维基上没有，配成了人物、别的片子、电视剧。宁可不配。 */
-    var FILM = /电影|電影|影片|动画|[剧喜动作爱情恐怖科幻战争犯罪纪录史诗传记惊悚悬疑灾难歌舞]片|\bfilm\b|\bmovie\b/i;
-    /* 去掉空白、标点、符号再比。\p{P}\p{S} 是 Chromium 64 起才认的写法，Tizen 5.0（63）的引擎连正则字面量都解析不了、整个脚本跑不起来：
-     * 运行时构造，构造不了就退回常见标点、符号的区间（ASCII、拉丁补充、通用标点、中日韩标点、全角） */
-    var PUNCT = (function () {
-        try { return new RegExp("[\\s\\p{P}\\p{S}_]+", "gu"); }
-        catch (e) { return /[\s!-\/:-@\[-`{-~\u00a1-\u00bf\u00d7\u00f7\u2000-\u206f\u2190-\u2bff\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/g; }
-    })();
-    function norm(s) { return s.replace(PUNCT, "").toLowerCase(); }
-
-    async function wikiPoster(item) {
-        var t = item.title.replace(NOISE, " ").replace(/[\[\]【】()（）《》]/g, " ").replace(/\b(19|20)\d\d\b/g, " ");
-        var zh = (t.match(/[\u4e00-\u9fff·：:！!0-9]+/g) || []).join(" ").trim();
-        var en = t.replace(/[\u4e00-\u9fff·！]/g, " ").replace(/\s+/g, " ").trim();
-        /* 年份：说明文字里的，没有就用片名里的（文件名当片名的「The Last Emperor 1987」） */
-        var yr = (item.info && item.info.year) || ((/\b(19[2-9]\d|20[0-4]\d)\b/.exec(item.title) || [])[1]) || "";
-        var year = yr ? " " + yr : "";
-        var tries = [];
-        if (/[\u4e00-\u9fff]{2}/.test(zh)) { tries.push(["zh", zh, zh + year + " 电影"]); }
-        if (/[a-z]{3}/i.test(en)) { tries.push(["en", en, en + year + " film"]); }
-        for (var i = 0; i < tries.length; i++) {
-            var lang = tries[i][0], name = norm(tries[i][1]);
-            var url = "https://" + lang + ".wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=3" +
-                "&prop=pageimages|extracts&piprop=original&pilicense=any&exintro=1&explaintext=1&exlimit=3&exchars=600&converttitles=1" +
-                (lang === "zh" ? "&variant=zh-cn" : "") + "&gsrsearch=" + encodeURIComponent(tries[i][2]);
-            var j = await (await fetch(url)).json();
-            var pages = Object.keys((j.query || {}).pages || {}).map(function (k) { return j.query.pages[k]; })
-                .sort(function (a, b) { return a.index - b.index; })
-                .filter(function (p) { return p.original && p.original.source && FILM.test((p.extract || "") + p.title); });
-            var pick = pages.filter(function (p) { return norm(p.title).indexOf(name) >= 0; })[0] ||
-                       pages.filter(function (p) { return norm(p.extract || "").indexOf(name) >= 0; })[0];
-            if (!pick) { continue; }
-            var resp = await fetch(pick.original.source);
-            if (!resp.ok) { continue; }
-            var bytes = await resp.arrayBuffer();
-            return { bytes: bytes, mime: resp.headers.get("content-type") || "image/jpeg", wiki: lang + ":" + pick.title, w: pick.original.width, h: pick.original.height };
-        }
-        return null;
-    }
+    /* ---------- 电影海报：维基百科（怎么找、怎么核对在 film.js） ---------- */
 
     async function poster(item) {
-        var p = await wikiPoster(item);
+        var p = await Film.poster(item);
         if (!p) { return null; }
         Store.putCover(item.fileKey, p.bytes, { kind: "poster", mime: p.mime, meta: { wiki: p.wiki, v: 2 } });
         return { url: URL.createObjectURL(new Blob([p.bytes], { type: p.mime })), kind: "poster", meta: { wiki: p.wiki, v: 2 }, info: p.wiki + " " + p.w + "x" + p.h };
@@ -258,8 +212,8 @@ var Cover = (function () {
 
     /* 海报卡片上的片名：去掉版本、画质字样；去掉的那些另外列出来 */
     function cleanName(title) {
-        var tags = (title.match(NOISE) || []).filter(function (x, i, arr) { return arr.indexOf(x) === i && x !== "电影"; });
-        var name = title.replace(NOISE, " ").replace(/[\[\]【】《》]/g, " ").replace(/\s+/g, " ").trim();
+        var tags = (title.match(Film.NOISE) || []).filter(function (x, i, arr) { return arr.indexOf(x) === i && x !== "电影"; });
+        var name = title.replace(Film.NOISE, " ").replace(/[\[\]【】《》]/g, " ").replace(/\s+/g, " ").trim();
         return { name: name || title, tags: tags };
     }
 

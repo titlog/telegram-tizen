@@ -64,7 +64,12 @@ const langCases = [
   ['外国的新用户放过片子、改正之前装的', seen, 'es-MX', 'es'],
   ['新装、西语系统', {}, 'es-CO', 'es'],
   ['新装、葡语系统', {}, 'pt-BR', 'pt'],
-  ['新装、俄语系统：英文', {}, 'ru-RU', 'en'],
+  ['新装、俄语系统', {}, 'ru-RU', 'ru'],
+  ['新装、没有的语言（法语）：英文', {}, 'fr-FR', 'en'],
+  ['俄语系统、存着 en（还没有俄语时留下的，1.6.0 前）：跟系统', { 'tg.lang.v1': 'en', 'tg.lang.fix1': '1' }, 'ru-RU', 'ru'],
+  ['俄语系统、菜单里选的 en：留着', { 'tg.lang.v1': 'en', 'tg.lang.fix1': '1', 'tg.lang.menu': '1' }, 'ru-RU', 'en'],
+  ['俄语系统、被旧的那条存成 zh：直接到俄语', { ...seen, 'tg.lang.v1': 'zh' }, 'ru-RU', 'ru'],
+  ['手动选的 ru、系统是英文：留着', { 'tg.lang.v1': 'ru', 'tg.lang.fix1': '1' }, 'en-US', 'ru'],
   ['手动选的 es、系统是英文：留着', { 'tg.lang.v1': 'es', 'tg.lang.fix1': '1' }, 'en-US', 'es'],
   ['手动选的 pt、系统是中文：留着', { 'tg.lang.v1': 'pt', 'tg.lang.fix1': '1' }, 'zh-CN', 'pt'],
   ['存的不认识的语言：跟系统', { 'tg.lang.v1': 'fr', 'tg.lang.fix1': '1' }, 'pt-PT', 'pt'],
@@ -91,13 +96,13 @@ for (const [name, stored, sys, want] of langCases) {
 /* 4b. 退回 1.2.9 以前的安装包时它又存下 zh（2026-12-20，7YCY-SWRE：俄语系统、装的 1.2.6，1.2.20 标坏退回 1.2.6 跑了两天，回到 1.2.22 时
  *     zh 已经存下、fix1 早做过，从此当成手动选的中文）。菜单里选的另记 tg.lang.menu；装的比 1.2.9 老、存着 zh、系统不是中文、没有这一笔 → 跟系统语言 */
 const oldPkg = [
-  ['老安装包存的 zh、俄语系统：跟系统（英文），zh 删掉', { ...seen, 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'ru-RU', '1.2.6', 'en', false],
+  ['老安装包存的 zh、俄语系统：跟系统，zh 删掉', { ...seen, 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'ru-RU', '1.2.6', 'ru', false],
   ['老安装包存的 zh、西语系统：西语', { ...seen, 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'es-MX', '1.2.6', 'es', false],
   ['老安装包、菜单里选过 zh：留着', { 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1', 'tg.lang.menu': '1' }, 'ru-RU', '1.2.6', 'zh', true],
   ['新安装包、存着 zh（以前手动选的，没有那一笔）：留着', { 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'en-GB', '1.3.0', 'zh', true],
   ['安装包正好 1.2.9：留着', { 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'en-GB', '1.2.9', 'zh', true],
   ['老安装包、中文系统：不动', { 'tg.lang.v1': 'zh', 'tg.lang.fix1': '1' }, 'zh-CN', '1.2.6', 'zh', true],
-  ['老安装包、存着 en：不动', { 'tg.lang.v1': 'en', 'tg.lang.fix1': '1' }, 'ru-RU', '1.2.6', 'en', true],
+  ['老安装包、存着 en：不动', { 'tg.lang.v1': 'en', 'tg.lang.fix1': '1' }, 'fr-FR', '1.2.6', 'en', true],
 ];
 for (const [name, stored, sys, pkg, want, kept] of oldPkg) {
   const r = boot(stored, sys, pkg);
@@ -119,10 +124,10 @@ for (const [name, stored, sys, pkg, want, kept] of oldPkg) {
 }
 console.log(`  语言：${langCases.length + 2 + oldPkg.length + 1} 种情况`);
 
-/* 5. 西语、葡语 */
+/* 5. 西语、葡语、俄语 */
 const tags = (s) => (String(s).match(/<\/?[a-z]+[^>]*>/gi) || []).join('');
 const arrows = (s) => (String(s).match(/[←→↑↓]/g) || []).join('');
-for (const l of ['es', 'pt']) {
+for (const l of ['es', 'pt', 'ru']) {
   const c = { navigator: { language: l }, localStorage: { getItem: () => null, setItem() {} }, document: {} };
   vm.createContext(c);
   vm.runInContext(['i18n.js', 'lang-' + l + '.js'].map(f => fs.readFileSync(ROOT + 'app/js/' + f, 'utf8')).join('\n') + ';this.I18n = I18n;', c);

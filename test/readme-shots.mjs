@@ -211,8 +211,17 @@ await page.evaluate(([tos, gen, bbb, gurl]) => {
 await page.reload();
 await sleep(3000);
 await shot('01-home');
-/* 焦点开机停在看过的钢之泪（第二排中间）：左一下到第一列，再左一下才滑出来源栏 */
-await key(37, 2); await sleep(700);
+/* 焦点开机停在最近看过的那一部；挪到第一列的将军号。按住确认打开影片信息 —— 这一张问真的维基（海报 1926 年，在美国是公有领域；
+ * 文字 CC BY-SA，README 里写明出处），看过一半的，所以有「接着放 / 从头放 / 拿掉」几个按钮 */
+for (let i = 0; i < 3 && !/General/.test(await page.evaluate(() => window.__app.item().title)); i++) await key(37);
+await hold(13, 900);
+if (!await waitFor(() => page.evaluate(() => document.querySelector('#fi-art img') && /\d%|\/10/.test(document.getElementById('fi-scores').textContent)), 15000)) console.log('  ✗ 影片信息 15 秒没查到（维基说忙的话过一会儿再拍）');
+await sleep(800);
+console.log('  影片信息：' + await page.evaluate(() => ['title', 'meta', 'scores', 'people', 'btns'].map(k => document.getElementById('fi-' + k).textContent).join(' ‖ ')));
+await shot('08-film');
+await key(10009); await sleep(400);
+/* 再左一下才滑出来源栏 */
+await key(37); await sleep(700);
 await shot('02-sources');
 await key(39); await sleep(500);
 
@@ -221,7 +230,7 @@ await key(39); await sleep(500);
 await key(38); await sleep(300);
 await key(13);
 if (!await waitFor(async () => (await vt()) > 3, 15000)) console.log('  ✗ Sintel 15 秒没放起来');
-await hold(13, 900);
+await key(40); await sleep(300);      // ↓ 开菜单（1.6.0 起）
 const rows = await page.evaluate(() => [...document.querySelectorAll('#menu .mi')].map(e => e.textContent));
 console.log('  菜单：' + rows.join(' | '));
 /* 光标挪到「画面」那行（菜单滚回最上面）：截图里要看得见播放速度、画面（1.4.0）和下面的字幕 */

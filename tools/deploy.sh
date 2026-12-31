@@ -12,6 +12,7 @@
 #                                  Sintel 官方 MKV（AC-3 5.1、10 条字幕、GBK 中文外挂、长按菜单换字幕、快进），从网上直接读（js/selftest.js，3 分钟）；
 #                                  还有 test/media 里两部声音条目要改写的测试片（QuickTime 的 wave、Opus 声道数），先开 RATE=0 LAT=0 node test/serve.mjs
 #   zsh tools/deploy.sh --speed    只跑 --samples 里播放速度那一段（1.5 / 2 / 0.5 倍、跳转、冻 6.5 秒、换片子，约 1 分半）；先开 RATE=0 LAT=0 node test/serve.mjs
+#   zsh tools/deploy.sh --film     ↓ 开菜单、继续观看、影片信息（问真的维基）、设置页没超出屏幕（js/selftest.js，约 4 分钟；片子从 archive.org 放）
 #   zsh tools/deploy.sh --music    电视怎么放音频文件（MP3 / M4A / FLAC / Opus / WAV，blob 和 http 两种放法）；先开 RATE=0 LAT=0 node test/serve.mjs
 #   TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   醒来时换上下好的版本：到主页查到测试版本，切到后台一分多钟再切回来，应当重新加载
 #   zsh tools/deploy.sh --fit      画面（issue #14）：21:9 / 4:3 测试片各换五种画面、每种 8 秒，要人在电视前看（js/selftest.js，约 2 分钟；先开 RATE=0 LAT=0 node test/serve.mjs）
@@ -35,6 +36,7 @@ for a in "$@"; do
     --forward) SELFTEST="forward" ;;
     --fit) SELFTEST="fit" ;;
     --live) SELFTEST="live" ;;
+    --film) SELFTEST="film" ;;
   esac
 done
 

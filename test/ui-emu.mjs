@@ -177,7 +177,7 @@ var TG = (function () {
     onChange: function (fn) { window.__live = fn; },
     videos: async function (src) { window.__vids = (window.__vids || 0) + 1; await new Promise(function (r) { setTimeout(r, 300); });
       if (src === 7) { throw new Error("Telegram API error 400: CHANNEL_PRIVATE"); }
-      var list = src === 3 ? [] : src === 6 ? MUSIC : src === 1 ? ITEMS.slice(0, 3) : ITEMS;
+      var list = src === 3 ? [] : src === 6 ? MUSIC : src === 1 ? ITEMS.slice(0, 3) : src === 9 ? EXTRA : ITEMS;      // 9：搜出来的那些所在的群（ONLY=cont 到会话里找下一集）
       if (src === "me" && window.__liveNew) { list = window.__liveNew.concat(list); }
       if (window.__liveGone) { list = list.filter(function (it) { return !window.__liveGone[it.key]; }); }
       return { items: list, next: undefined, total: list.length }; },
@@ -290,7 +290,10 @@ await page.route('https://videos.example/**', async (route, req) => {
   if (u.pathname.startsWith('/v/')) { return html(`<div data-hls="${ORIGIN}/test/media/hls/a.m3u8"></div>`); }
   return html('<title>示例站</title>首页');
 });
-await page.route('**/app/js/config.js', r => r.fulfill({ contentType: 'text/javascript', body: 'var REPORT_TO=""; var TG_API_ID=1; var TG_API_HASH="x";' }));
+await page.route('**/app/js/config.js', r => r.fulfill({ contentType: 'text/javascript', body: 'var REPORT_TO=""; var TG_API_ID=1; var TG_API_HASH="x";' + (process.env.SELF ? ' var SELFTEST=' + JSON.stringify(process.env.SELF) + ';' : '') }));
+/* SELF=film：电视自测的那一段（js/selftest.js）先在桌面上跑一遍，看脚本自己写得对不对（真的 archive.org、维基） */
+let selfDone; const selfEnd = new Promise(r => { selfDone = r; });
+if (process.env.SELF) page.on('console', m => { const t = m.text(); if (/^SELFTEST:/.test(t)) { console.log('  ' + t); if (/结束，/.test(t)) selfDone(); } });
 const sleep = (t) => new Promise(r => setTimeout(r, t));
 /* 一下 = keydown + keyup（遥控器也是这样；确认键在松开时才算短按，按住 650ms 是菜单） */
 /* 按下去页面就重新加载了（切换账号）：松开那一下没有页面可发，不算错 */
@@ -331,6 +334,7 @@ await page.goto('http://localhost:8768/app/index.html');
 await page.evaluate((l) => { try { localStorage.clear(); localStorage.setItem('tg.lang.v1', l); localStorage.setItem('tg.lang.fix1', '1'); } catch (e) {} }, UILANG);   // fix1：别让一次性改正（i18n.js）把手动选的中文改成英文
 await page.reload();
 await sleep(1500);
+if (process.env.SELF) { await selfEnd; await browser.close(); process.exit(0); }
 await shot('1-home');
 /* ONLY=mkv：只跑最后 MKV 那一段 */
 if (!process.env.ONLY) {
@@ -637,6 +641,170 @@ if (!process.env.ONLY || process.env.ONLY === 'history') {
   console.log('  清空之后：' + await txt('#empty'));
   await key(10009); await sleep(300);
 }
+
+/* ---------- 继续观看（ONLY=cont）、影片信息（ONLY=film）----------
+ * 维基换成假的（回答的样子照 2026-12-31 量到的）；LIVE=1 问真的维基，只用来截图看。 */
+const wikiAsked = [];
+let wikiMode = 'ok';      // ok / none（什么都搜不到）/ busy（429）
+if (/^(cont|film)$/.test(process.env.ONLY || '') && !process.env.LIVE) {
+  const J = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'retry-after' };
+  const id = (...a) => a.map(q => ({ rank: 'normal', mainsnak: { datavalue: { value: { id: q } } } }));
+  const sc = (v, by) => ({ rank: 'normal', mainsnak: { datavalue: { value: v } }, qualifiers: { P447: [{ datavalue: { value: { id: by } } }] } });
+  const NAMES = { D: '雷德利·斯科特', A1: '乔什·哈奈特', A2: '伊万·麦克格雷格', A3: '汤姆·塞兹摩尔', A4: '艾瑞克·巴纳', A5: '威廉·菲德内尔', A6: '山姆·夏普德', G1: '战争片', G2: '动作片' };
+  await page.route(/^https:\/\/(\w+\.wikipedia|www\.wikidata|upload\.wikimedia)\.org\//, (r) => {
+    const u = new URL(r.request().url()); wikiAsked.push(u.hostname);
+    if (wikiMode === 'busy') return r.fulfill({ status: 429, headers: { ...J, 'retry-after': '1' }, body: '' });
+    if (u.hostname.startsWith('upload')) return r.fulfill({ contentType: 'image/jpeg', headers: J, body: fs.readFileSync(ROOT + 'test/media/thumbs/a_h264_fast.jpg') });
+    const json = (o) => r.fulfill({ contentType: 'application/json', headers: J, body: JSON.stringify(o) });
+    if (u.hostname.endsWith('wikidata.org')) {
+      const ids = u.searchParams.get('ids').split('|');
+      if (u.searchParams.get('props') === 'labels') return json({ entities: Object.fromEntries(ids.map(q => [q, { labels: { 'zh-cn': { value: NAMES[q] }, en: { value: NAMES[q] } } }])) });
+      return json({ entities: { Q1: { sitelinks: {}, claims: { P31: id('Q11424'), P57: id('D'), P161: id('A1', 'A2', 'A3', 'A4', 'A5', 'A6'), P136: id('G1', 'G2'), P345: [],
+        P577: [{ rank: 'normal', mainsnak: { datavalue: { value: { time: '+2001-12-18T00:00:00Z' } } } }], P444: [sc('7.7/10', 'Q37312'), sc('76%', 'Q105584'), sc('74/100', 'Q150248')] } } } });
+    }
+    if (wikiMode === 'none' || !/黑鹰坠落/.test(u.searchParams.get('gsrsearch') || '')) return json({ batchcomplete: '' });
+    return json({ query: { pages: { 1: { index: 1, title: '黑鷹計劃', pageprops: { wikibase_item: 'Q1' }, original: { source: 'https://upload.wikimedia.org/p.jpg', width: 260, height: 380 }, thumbnail: { source: 'https://upload.wikimedia.org/t.jpg' },
+      extract: '《黑鹰坠落》（英语：Black Hawk Down）是一部2001年上映的美国战争片，由雷德利·斯科特执导，改编自马克·鲍登的同名纪实作品。影片讲述1993年美军特种部队在索马里首都摩加迪沙执行抓捕任务时，两架黑鹰直升机先后被击落，士兵们被困城中、苦战一夜的经过。' } } } });
+  });
+}
+const bad = [];
+const must = (name, ok, more) => { console.log((ok ? '  ✓ ' : '  ✗ ') + name + (ok || more === undefined ? '' : ' —— ' + JSON.stringify(more))); if (!ok) { bad.push(name); process.exitCode = 1; } };
+const screenIs = () => page.evaluate(() => window.__app.screen());
+const railTo = async (re) => {
+  if (!await page.evaluate(() => document.getElementById('home').classList.contains('railopen'))) await key(37, 3);
+  await key(38, 30);
+  for (let i = 0; i < 24 && !re.test(await txt('#rail-list .src.focus') || ''); i++) await key(40);
+  if (!re.test(await txt('#rail-list .src.focus') || '')) return false;
+  await key(13); await sleep(1000); return true;
+};
+const railNames = () => page.evaluate(() => [...document.querySelectorAll('#rail-list .src')].map(e => e.textContent));
+const cardsNow = () => page.evaluate(() => [...document.querySelectorAll('.card')].map(c => c.querySelector('.title').textContent + '〔' + c.querySelector('.meta').textContent + '〕'));
+const watch = async (at) => { await page.waitForFunction(() => document.getElementById('v').currentTime > 0.3, null, { timeout: 15000 }); await page.evaluate((t) => window.__app.seekTo(t), at); await sleep(2500); await key(10009); await sleep(700); };
+
+if (process.env.ONLY === 'cont') {
+  await key(37, 3);
+  must('什么都没看过：来源栏里没有「继续观看」', !(await railNames()).some(x => /继续观看|Continue watching/.test(x)), await railNames());
+  await key(39);
+  await railTo(/一个名字特别长的频道/);
+  await key(39, 2); await key(13); await watch(1800);
+  must('第一次退出来提示按住确认', /按住确认|Hold OK/.test(await txt('#toast')), await txt('#toast'));
+  await key(37, 3);
+  const names = await railNames(), ci = names.findIndex(x => /^(继续观看|Continue watching)$/.test(x));
+  must('看了一半：来源栏里多出「继续观看」，在「播放记录」上面', ci > 0 && /播放记录|History/.test(names[ci + 1]), names);
+  await shot('40-cont-rail');
+  await railTo(/^(继续观看|Continue watching)$/);
+  let c = await cardsNow();
+  must('里面是看到一半的那部，写着看到哪', c.length === 1 && /黑鹰坠落/.test(c[0]) && /30:0/.test(c[0]), c);
+  /* 看完一集：换成下一集。搜出来的只有第 1 集，下一集要到它所在的群里找 */
+  await search('第1集');
+  await key(13); await page.waitForFunction(() => document.getElementById('upnext').classList.contains('on'), null, { timeout: 25000 });
+  must('从搜索结果里放完一集：到群里找到了下一集', /第2集/.test(await txt('#upnext-t')), await txt('#upnext-t'));
+  await key(10009); await sleep(700);
+  await railTo(/^(继续观看|Continue watching)$/);
+  c = await cardsNow();
+  must('不接着放：「继续观看」里第一个是下一集', c.length === 2 && /第2集/.test(c[0]) && /下一集|Next episode/.test(c[0]) && /黑鹰坠落/.test(c[1]), c);
+  await shot('41-cont');
+  await key(13); await page.waitForFunction(() => window.__app.screen() === 'player'); await page.waitForFunction(() => window.__app.screen() === 'home', null, { timeout: 25000 }); await sleep(1200);
+  c = await cardsNow();
+  must('最后一集看完：这部剧不列了，另一部还在', c.length === 1 && /黑鹰坠落/.test(c[0]), c);
+  /* 藏起来的群：不列，来源栏里也没有这一项 */
+  await page.evaluate(() => Store.setSrcShow({ mode: 'hide', hid: { 2: 1 }, keep: {} })); await page.reload(); await sleep(2500);
+  await key(37, 3);
+  must('那个群藏起来了：「继续观看」这一项也没了', !(await railNames()).some(x => /继续观看|Continue watching/.test(x)), await railNames());
+  await key(39);
+  await page.evaluate(() => Store.setSrcShow({ mode: 'hide', hid: {}, keep: {} })); await page.reload(); await sleep(2500);
+  /* 拿掉 */
+  await railTo(/^(继续观看|Continue watching)$/);
+  await hold(13, 900); await sleep(500);
+  must('在「继续观看」里按住确认：打开影片信息', await screenIs() === 'film', await screenIs());
+  await key(39, 5); must('最右边一个按钮是「拿掉」', /拿掉|Remove/.test(await txt('#fi-btns .focus')), await txt('#fi-btns .focus'));
+  await key(13); await sleep(1200);
+  await sleep(800);
+  must('拿掉了最后一部：回到上次看的群，不停在空页面', await screenIs() === 'home' && (await cardsNow()).length > 3 && await page.evaluate(() => window.__app.src().id === Store.lastSource().id && window.__app.src().kind !== 'continue'), [await page.evaluate(() => window.__app.src()), (await cardsNow()).length]);
+  await key(37, 3); must('来源栏里「继续观看」也没了', !(await railNames()).some(x => /^(继续观看|Continue watching)$/.test(x)), await railNames()); await key(39);
+  must('看到哪里还留着', await page.evaluate(() => Store.getProgress('f2').t) > 1700);
+  await railTo(/一个名字特别长的频道/); await key(13); await sleep(3000); await key(10009); await sleep(700); await key(37, 3);
+  must('再放一次：又列出来了', (await railNames()).some(x => /继续观看|Continue watching/.test(x)), await railNames());
+}
+
+if (process.env.ONLY === 'film') {
+  await railTo(/一个名字特别长的频道/);
+  await key(39, 2);
+  await hold(13, 900); await sleep(process.env.LIVE ? 6000 : 900);
+  must('按住确认：打开影片信息，松开没有开始放', await screenIs() === 'film', await screenIs());
+  const read = () => page.evaluate(() => Object.fromEntries(['title', 'meta', 'scores', 'text', 'people', 'file', 'btns', 'src'].map(k => [k, document.getElementById('fi-' + k).textContent.trim()])));
+  let f = await read(); console.log('  ' + JSON.stringify(f));
+  await shot('42-film');
+  if (!process.env.LIVE) {
+    must('片名用列表里的，不用词条的译名', f.title === '黑鹰坠落', f.title);
+    must('年份、类型、时长', /2001/.test(f.meta) && /战争片/.test(f.meta) && /2:00:00/.test(f.meta), f.meta);
+    must('评分：频道写的豆瓣在最前，另外三家写明是谁的', /^8\.7(豆瓣|Douban)7\.7\/10IMDb76%(烂番茄|Rotten Tomatoes)74\/100Metacritic$/.test(f.scores), f.scores);
+    must('简介、导演、演员', /摩加迪沙/.test(f.text) && /雷德利·斯科特/.test(f.people) && /艾瑞克·巴纳/.test(f.people), f);
+    const n = wikiAsked.length;
+    /* 转发列表叠在上面，返回回到这一页 */
+    await key(39); must('第二个按钮是「转发」（没看过，没有「从头放」）', /转发|Forward/.test(await txt('#fi-btns .focus')), await txt('#fi-btns'));
+    await key(13); await sleep(700); must('转发列表打开了', await page.evaluate(() => !!window.__app.fwd()));
+    await key(10009); await sleep(300); must('返回回到影片信息', await screenIs() === 'film' && !await page.evaluate(() => !!window.__app.fwd()));
+    await key(10009); await sleep(300); must('再返回回到网格', await screenIs() === 'home');
+    await hold(13, 900); await sleep(600); must('再打开：不再问维基', wikiAsked.length === n && (await read()).title === '黑鹰坠落', [n, wikiAsked.length]);
+    await key(13); must('按「播放」开始放', await screenIs() === 'player', await screenIs()); await watch(1800);
+    await hold(13, 900); await sleep(500); f = await read();
+    must('看到一半的：接着放 / 从头放', /30:0/.test(f.btns) && /从头放|from the start/.test(f.btns), f.btns);
+    await shot('43-film-half');
+    await key(39); await key(13); await page.waitForFunction(() => document.getElementById('v').currentTime > 0.3, null, { timeout: 15000 });
+    const t = await vt(); must('从头放：从 0 开始', t < 20, t); await key(10009); await sleep(600);
+    /* 短片：不问维基，写频道的说明 */
+    const m = wikiAsked.length;
+    await key(37); await page.evaluate(() => { window.__app.item().caption = '第一行标题\n这是频道写的说明，讲这一段是怎么测的。'; });
+    await hold(13, 900); await sleep(400); f = await read();
+    must('短片：不查，写频道的说明', wikiAsked.length === m && /频道写的说明/.test(f.text) && f.src === '', f);
+    await shot('44-film-clip'); await key(10009); await sleep(300);
+    /* 找不到、维基说忙：说清楚，按钮照样能用 */
+    await page.evaluate(() => { const it = window.__app.item(); it.duration = 7200; it.title = '维基上没有的片子'; it.caption = ''; });
+    wikiMode = 'none'; await hold(13, 900); await sleep(700); f = await read();
+    must('找不到：没有介绍，还能放', /没有这部片子的介绍|No description/.test(f.text) && /播放|Play/.test(f.btns), f); await key(10009); await sleep(300);
+    await page.evaluate(() => { window.__app.item().title = '维基这会儿很忙的片子'; });
+    wikiMode = 'busy'; await hold(13, 900); await sleep(3000); f = await read();
+    must('维基说忙：说过一会儿再试', /过一会儿|in a moment/.test(f.src), f); await key(10009); await sleep(300);
+    wikiMode = 'none'; await hold(13, 900); await sleep(900); f = await read();
+    must('忙的那次没记成「没有」：再打开又去问了', f.src === '' && /没有这部片子的介绍|No description/.test(f.text), f); await key(10009);
+    must('没有 js 错误', await page.evaluate(() => Log.errors()) === 0);
+  }
+}
+/* ---------- 播放时的按键（ONLY=keys，2026-12-31）：↓ 开菜单、↑ 只叫出进度条、←→ 快进快退，长按确认照旧开菜单，快进 / 快退键一下 1 分钟 ---------- */
+if (process.env.ONLY === 'keys') {
+  const menuOn = () => page.evaluate(() => document.getElementById('menu').classList.contains('on'));
+  const ovOn = () => page.evaluate(() => document.getElementById('ov').classList.contains('on'));
+  const hint = () => page.evaluate(() => { const h = document.getElementById('seekhint'); return h.style.display === 'block' ? h.textContent : ''; });
+  await railTo(/一个名字特别长的频道/);
+  await key(39, 2); await key(13);
+  await page.waitForFunction(() => document.getElementById('v').currentTime > 0.3, null, { timeout: 15000 });
+  await page.evaluate(() => window.__app.seekTo(1800)); await sleep(2000);
+  must('按键说明：↓ 是菜单，没有「长按确认」了', /↓ (速度|speed)/.test(await txt('#ov-keys')) && !/长按|↑/.test(await txt('#ov-keys')), await txt('#ov-keys'));
+  let t = await vt();
+  await key(40); await sleep(300);
+  must('↓：菜单开了，没有快退', await menuOn() && await hint() === '' && await vt() >= t, [await menuOn(), await hint()]);
+  await shot('45-menu-down');
+  await goto(x => /^> *← .*x|^  ← .*x/.test(x)); await key(39); await sleep(200);
+  must('菜单里照旧 ←→ 调速度', /1\.25x/.test((await menuRows()).join()), await menuRows());
+  await key(37); await key(10009); await sleep(200);
+  must('返回：菜单关了，还在放', !await menuOn() && await screenIs() === 'player');
+  await sleep(5000); t = await vt();
+  await key(38); await sleep(200);
+  must('↑：只叫出进度条', await ovOn() && !await menuOn() && await hint() === '', [await ovOn(), await menuOn(), await hint()]);
+  await shot('46-up');
+  await key(39); must('→：快进 15 秒', /\+0:15/.test(await hint()), await hint());
+  await sleep(2500); must('真的跳了', await vt() > t + 14, [t, await vt()]);
+  await page.evaluate(() => { window.__hints = []; window.__hi = setInterval(() => { const h = document.getElementById('seekhint'); if (h.style.display === 'block') window.__hints.push(h.textContent.replace(/^.*(每下|per press|\/)/, '')); }, 60); });
+  await hold(39, 3600); const steps = await page.evaluate(() => { clearInterval(window.__hi); return [...new Set(window.__hints)]; });
+  must('按住 →：每下越来越大', steps.length >= 4, steps);
+  await sleep(2000);
+  await key(412); must('快退键：一下 1 分钟', /−1:00/.test(await hint()), await hint()); await sleep(2000);
+  await hold(13, 900); must('长按确认：照旧开菜单', await menuOn()); await key(10009, 2); await sleep(500);
+  must('没有 js 错误', await page.evaluate(() => Log.errors()) === 0);
+}
+
+if (bad.length) { console.log('  没过的：' + bad.join('；')); }
 
 /* ---------- 播放速度（ONLY=speed；issue #7）：菜单最上面一行左右键调；换音轨重开、换一部片子、重新加载页面都还是它；调回 1 倍 ---------- */
 if (!process.env.ONLY || process.env.ONLY === 'speed') {
@@ -1306,6 +1474,19 @@ if (process.env.ONLY === 'pin') {
   await background();
   ok(wasPlaying === 'player' && await scr() === 'home' && !CH.test(await txt('#src-title') || '') && /正在放的是藏起来的群里的，关掉/.test(await ring()) && noTrace(await rail()),
      `放着藏起来的片子退到后台：${wasPlaying} → ${await scr()}，网格是「${await txt('#src-title')}」，来源栏又看不出来了`);
+  /* 4b. 影片信息那一页开着藏起来的片子时也一样；看了一半的，放出来时「继续观看」里有，收回去之后来源栏里连这一项都没有（2026-12-31） */
+  await toShow(); await typeNum('1234'); await sleep(400); await key(13); await sleep(1500);
+  await toRailItem(CH); await sleep(300);
+  await page.evaluate(() => { const it = window.__app.item(); Store.setProgress(it.fileKey, 1800, 7200, it.title); });
+  await hold(13, 900); await sleep(400);
+  const film1 = await scr();
+  await key(10009); await sleep(300); await key(37, 3); await sleep(200);      // 打开来源栏才重画
+  const contOn = (await rail()).some(x => /^(继续观看|Continue watching)$/.test(x));
+  await key(39); await sleep(200);
+  await hold(13, 900); await sleep(400);
+  await background();
+  ok(film1 === 'film' && contOn && await scr() === 'home' && !await page.evaluate(() => document.getElementById('film').classList.contains('on')) && noTrace(await rail()) && !(await rail()).some(x => /^(继续观看|Continue watching)$/.test(x)),
+     `影片信息开着藏起来的片子时退到后台：${film1} → ${await scr()}，「继续观看」放出来时有（${contOn}）、收回去之后没有：` + (await rail()).join(' | '));
   /* 5. 「锁上」：放出来、按来源栏最下面的「锁上」 */
   await toShow(); await typeNum('1234'); await sleep(400); await key(13); await sleep(1500);
   await toRailItem(/^(锁上|Lock)$/);
@@ -1436,7 +1617,19 @@ if (process.env.ONLY === 'gone') {
 if (process.env.ONLY === 'lang') {
   const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);
   const snap = async (l, name) => { await page.screenshot({ path: `${ROOT}logs/ui-${l}-${name}.png` }); };
-  for (const l of ['es', 'pt']) {
+  /* PAGES=1：只量设置页、「来源栏显示哪些」有没有超出屏幕，五种语言（半分钟） */
+  if (process.env.PAGES) {
+    for (const l of ['zh', 'en', 'es', 'pt', 'ru']) {
+      await page.evaluate((l) => localStorage.setItem('tg.lang.v1', l), l); await page.reload(); await sleep(2500);
+      await page.evaluate(() => window.__app.openOpts()); await sleep(300);
+      const o = await page.evaluate(() => Math.round(document.querySelector('#opts .sub').getBoundingClientRect().bottom));
+      await page.evaluate(() => window.__app.openShow()); await sleep(500);
+      const h = await page.evaluate(() => Math.round(document.querySelector('#show .foot').getBoundingClientRect().bottom)); await snap(l, '9-show');
+      ok(o <= 1070 && h <= 1070, `${l}：设置页到 ${o}、「来源栏显示哪些」到 ${h}（屏幕 1080）`);
+    }
+    await browser.close(); process.exit(0);
+  }
+  for (const l of ['es', 'pt', 'ru']) {
     await page.evaluate((l) => localStorage.setItem('tg.lang.v1', l), l); await page.reload(); await sleep(3000);
     ok(await page.evaluate(() => document.documentElement.lang) === l, `${l}：界面换过来了（html lang）`);
     await snap(l, '1-home');
@@ -1445,13 +1638,24 @@ if (process.env.ONLY === 'lang') {
     ok(/Language/.test(await txt('#rail-list .focus') || await txt('#rail-list') || ''), `${l}：来源栏最下面是语言那项：${await txt('#rail-list .focus')}`);
     await key(13); await sleep(500); await snap(l, '3-lang');
     const lrows = await page.evaluate(() => [...document.querySelectorAll('#lang-list .ai')].map(e => e.textContent));
-    ok(lrows.join('|') === ['中文', 'English', 'Español', 'Português'].map((x, i) => (['zh', 'en', 'es', 'pt'][i] === l ? '✓' : '') + x).join('|'), `${l}：语言菜单 ${lrows.join(' / ')}`);
+    ok(lrows.join('|') === ['中文', 'English', 'Español', 'Português', 'Русский'].map((x, i) => (['zh', 'en', 'es', 'pt', 'ru'][i] === l ? '✓' : '') + x).join('|'), `${l}：语言菜单 ${lrows.join(' / ')}`);
     await key(10009); await sleep(300);
     await key(37, 4); await key(40, 30); await key(38); await key(13); await sleep(600); await snap(l, '4-opts');
+    /* 字长的语言别把说明挤出屏幕：设置页最底下那段、「来源栏显示哪些」的最后一行 */
+    const low = (sel) => page.evaluate((s) => Math.round(document.querySelector(s).getBoundingClientRect().bottom), sel);
+    const optsLow = await low('#opts .sub');
+    await key(13); await sleep(600); const showLow = await low('#show .foot'); await snap(l, '9-show');
+    ok(optsLow <= 1070 && showLow <= 1070, `${l}：设置页到 ${optsLow}、「来源栏显示哪些」到 ${showLow}，都在屏幕里（1080）`);
+    await key(10009); await sleep(300);
     await key(10009); await sleep(300);
     await key(37, 4); await key(40, 30); await key(38, 2); await key(13); await sleep(600); await snap(l, '5-acct');
     await key(10009); await sleep(300);
     await search('手动换'); await key(13); await sleep(3500);
+    /* 暂停时左下角字最长（时间 + 速度 + 「已暂停」），右下角的按键说明还要在同一行里 */
+    await key(13); await sleep(500);
+    const row = await page.evaluate(() => { document.getElementById('ov-time').textContent = '1:23:45 / 2:00:00　0.75x　' + T('已暂停'); const a = document.getElementById('ov-time').getBoundingClientRect(), b = document.getElementById('ov-keys').getBoundingClientRect(); return { gap: Math.round(b.left - a.right), same: Math.abs(a.top - b.top) < 12, h: Math.round(b.height) }; });
+    ok(row.same && row.gap > 20 && row.h < 45, `${l}：按键说明和时间在同一行，中间空 ${row.gap} 像素`);
+    await snap(l, '8-paused'); await key(13); await sleep(300);
     await hold(13, 900); await sleep(300); await snap(l, '6-menu');
     await key(10009); await sleep(200); await key(10009); await sleep(800);
     await page.evaluate(() => { localStorage.setItem('stub.logged', '[]'); localStorage.setItem('stub.noscan', '1'); }); await page.reload(); await sleep(1500); await snap(l, '7-login');
@@ -1459,8 +1663,8 @@ if (process.env.ONLY === 'lang') {
   }
   /* 语言菜单里选一种：存下、重新加载就是它 */
   await page.reload(); await sleep(2500);
-  await key(37, 4); await key(40, 30); await key(13); await sleep(400); await key(38, 3); await key(13); await sleep(2500);
-  ok(await page.evaluate(() => I18n.lang + '/' + localStorage.getItem('tg.lang.v1')) === 'zh/zh', '在葡语界面的语言菜单里选「中文」→ ' + await page.evaluate(() => I18n.lang));
+  await key(37, 4); await key(40, 30); await key(13); await sleep(400); await key(38, 4); await key(13); await sleep(2500);
+  ok(await page.evaluate(() => I18n.lang + '/' + localStorage.getItem('tg.lang.v1')) === 'zh/zh', '在俄语界面的语言菜单里选「中文」→ ' + await page.evaluate(() => I18n.lang));
   /* 菜单里选的另记一笔（2026-12-20）：老安装包（1.2.9 以前）存的 zh 和它分得开（i18n.js 的 MENU） */
   ok(await page.evaluate(() => localStorage.getItem('tg.lang.menu')) === '1', '菜单里选的记下了 tg.lang.menu');
 }

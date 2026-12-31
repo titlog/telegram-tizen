@@ -33,10 +33,10 @@
   <div id="ov">
     <div id="ov-title"></div>
     <div id="ov-bar"><div id="ov-buf"></div><div id="ov-fill"></div><div id="ov-dot"></div></div>
-    <div id="ov-row"><span id="ov-time"></span><span id="ov-keys" data-i18n>确认 暂停 · 长按确认 速度 / 音轨 / 字幕 · ←→ ↑↓ 快进快退（按住越来越快）· 返回 回列表</span></div>
+    <div id="ov-row"><span id="ov-time"></span><span id="ov-keys" data-i18n>确认 暂停 · ←→ 快进快退（按住越来越快）· ↓ 速度 / 音轨 / 字幕 · 返回 回列表</span></div>
   </div>
   <div id="perr"></div>
-  <!-- 长按确认键：播放速度、音轨、字幕、字幕时间、清晰度、下一集、转发 -->
+  <!-- 按 ↓（或者长按确认键）：播放速度、音轨、字幕、字幕时间、清晰度、下一集、转发 -->
   <div id="menu"><div id="menu-wrap"><div id="menu-list"></div></div><div id="menu-foot" data-i18n>↑↓ 选 · 确认 · ←→ 调速度、画面、字幕时间 · 返回 关掉</div></div>
   <!-- 放完了、有下一集 -->
   <div id="upnext"><div class="h" data-i18n>接着放下一集</div><div class="t" id="upnext-t"></div><div class="k" id="upnext-k"></div></div>
@@ -149,6 +149,21 @@
     <div id="pin-pad"></div>
     <div class="foot" data-i18n>方向键选数字 · 确认 输入 · 返回 取消（遥控器的数字键也能用）</div>
   </div>
+</div>
+
+<!-- 影片信息（app.js 的 openFilm）：网格的卡片上按住确认 -->
+<div id="film">
+  <div id="fi-art"></div>
+  <div id="fi-main">
+    <div id="fi-title"></div>
+    <div id="fi-meta"></div>
+    <div id="fi-scores"></div>
+    <div id="fi-text"></div>
+    <div id="fi-people"></div>
+    <div id="fi-file"></div>
+  </div>
+  <div id="fi-btns"></div>
+  <div id="fi-src"></div>
 </div>
 
 <!-- 转发（app.js 的 openFwd，issue #8）：网格上的卡片、正在放的片子按红键，转到收藏夹或一个群 / 频道 -->

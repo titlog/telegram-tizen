@@ -1,7 +1,7 @@
 /* 界面语言：中文 / 英文（2026-10-18，开源后给外国用户），西班牙语 / 葡萄牙语（2026-11-29：诊断日志里 45 台知道系统语言的电视，
  * 英语 17、西班牙语 9、葡萄牙语 5、中文 2）。
  *
- * 写法：界面上的字照旧写中文，套一层 T("…")。中文原句就是键，英文模式下查 EN；西语 / 葡语查 lang-es.js / lang-pt.js（I18n.add），
+ * 写法：界面上的字照旧写中文，套一层 T("…")。中文原句就是键，英文模式下查 EN；西语 / 葡语 / 俄语查 lang-es.js / lang-pt.js / lang-ru.js（I18n.add），
  * 那边缺的退回英文；都查不到就原样显示中文（不会空着）。
  * 带变量的用 {0} {1}：T("从 {0} 接着放", fmtTime(t))。test/i18n.mjs 检查每个 T("…") 和 index.html 里的 data-i18n 在 EN 里都有。
  * 日志（Log.report / R(...)）不翻，那是给开发看的。
@@ -15,7 +15,7 @@
  * 7YCY-SWRE（俄语系统，装的 1.2.6）退回 1.2.6 跑了两天，回到 1.2.22 时 zh 已经存下、MIG 早做过，从此当成「手动选的」中文。
  * 现在菜单里选的另记一笔（MENU）；安装包比 1.2.9 老、存着 zh、系统不是中文、又没有这一笔的，就是它存的：删掉、跟系统语言。
  *
- *   I18n.lang（"zh" | "en" | "es" | "pt"）、I18n.t(key, ...)、I18n.date(d)、I18n.apply()（换掉 index.html 里 data-i18n 的元素）、I18n.set(lang)、
+ *   I18n.lang（"zh" | "en" | "es" | "pt" | "ru"）、I18n.t(key, ...)、I18n.date(d)、I18n.apply()（换掉 index.html 里 data-i18n 的元素）、I18n.set(lang)、
  *   I18n.LANGS / I18n.NAMES（每种语言用它自己写的名字，选语言的菜单用）、I18n.add(lang, 表)
  */
 var I18n = (function () {
@@ -53,16 +53,22 @@ var I18n = (function () {
         for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) { return d < 0; } }
         return false;
     }
-    var LANGS = ["zh", "en", "es", "pt"], NAMES = { zh: "中文", en: "English", es: "Español", pt: "Português" };
-    function fromSys(s) { return /^zh/i.test(s) ? "zh" : /^es/i.test(s) ? "es" : /^pt/i.test(s) ? "pt" : "en"; }
+    /* 俄语是 1.6.0 才有的（2026-12-31）：系统是俄语的电视上存着 en 的，要么是上面那条一次性改的、要么是从错的中文里换出来的，那时没有俄语可选 ——
+     * 不算选过英语，跟系统语言。菜单里选的（12-20 起记 MENU）不动 */
+    if (lang === "en" && /^ru/i.test(sys) && get(MENU) !== "1") {
+        try { localStorage.removeItem(KEY); } catch (e) {}
+        lang = null;
+        why = "跟系统语言（存着的 en 是还没有俄语时留下的）";
+    }
+    var LANGS = ["zh", "en", "es", "pt", "ru"], NAMES = { zh: "中文", en: "English", es: "Español", pt: "Português", ru: "Русский" };
+    function fromSys(s) { return /^zh/i.test(s) ? "zh" : /^es/i.test(s) ? "es" : /^pt/i.test(s) ? "pt" : /^ru/i.test(s) ? "ru" : "en"; }
     if (LANGS.indexOf(lang) < 0) { lang = fromSys(sys); why = why === "手动选的" ? "跟系统语言" : why; }
 
     var EN = {
         /* ---------- index.html ---------- */
         "TG 视频": "TG Video",
         "← 换群": "← Groups",
-        "确认 暂停 · 长按确认 速度 / 音轨 / 字幕 · ←→ ↑↓ 快进快退（按住越来越快）· 返回 回列表":
-            "OK pause · Hold OK speed / audio / subtitles · ←→ ↑↓ seek (hold to go faster) · Back to the list",
+        "确认 暂停 · ←→ 快进快退（按住越来越快）· ↓ 速度 / 音轨 / 字幕 · 返回 回列表": "OK pause · ←→ seek (hold to go faster) · ↓ speed / audio / subtitles · Back to the list",
         "↑↓ 选 · 确认 · ←→ 调速度、画面、字幕时间 · 返回 关掉": "↑↓ choose · OK select · ←→ adjust · Back close",
         "接着放下一集": "Up next",
         "登录 Telegram": "Sign in to Telegram",
@@ -217,7 +223,7 @@ var I18n = (function () {
         "换音轨…": "Switching audio…",
         "换清晰度…": "Switching quality…",
         "网络没有数据（{0} 秒），正在重试…": "No data from the network for {0} s, retrying…",
-        "网速慢：长按确认可以换成 Telegram 转好的 {0}": "Slow connection: hold OK to switch to Telegram's {0} version",
+        "网速慢：按 ↓ 可以换成 Telegram 转好的 {0}": "Slow connection: press ↓ to switch to Telegram's {0} version",
         "清晰度": "Quality",
         "原画": "Original",
         "和 Telegram 的连接坏了，正在重新打开…": "The connection to Telegram broke — reopening…",
@@ -249,8 +255,8 @@ var I18n = (function () {
         "图形": "image",
         "（片子里）": " (in the file)",
         "（群里的文件）": " (file in the group)",
-        "有字幕，长按确认键可以打开": "Subtitles available — hold OK to turn them on",
-        "有字幕，长按确认键可以选": "Subtitles available — hold OK to choose",
+        "有字幕，按 ↓ 可以打开": "Subtitles available — press ↓ to turn them on",
+        "有字幕，按 ↓ 可以选": "Subtitles available — press ↓ to choose",
         "字幕关了": "Subtitles off",
         "字幕：{0}": "Subtitles: {0}",
         "字幕文件「{0}」里读不出字幕": "No subtitles could be read from “{0}”",
@@ -425,6 +431,25 @@ var I18n = (function () {
         "40 秒没出画面": "No picture after 40 seconds",
         "不知道文件多大": "The server didn't say how big the file is",
 
+        /* ---------- 继续观看、影片信息 ---------- */
+        "继续观看": "Continue watching",
+        "读不到看了一半的片子：{0}<br>按确认重试": "Couldn't load what you were watching: {0}<br>Press OK to retry",
+        "没有看到一半的片子了。": "Nothing left to finish.",
+        "下一集 · {0}": "Next episode · {0}",
+        "从 {0} 接着看": "Resume from {0}",
+        "播放": "Play",
+        "从头放": "Play from the start",
+        "从「继续观看」里拿掉": "Remove from Continue watching",
+        "从「继续观看」里拿掉了，再放一次会回来": "Removed from Continue watching. Play it again to bring it back",
+        "在片子上按住确认键，可以看影片信息、从头放": "Hold OK on a video for details and to play it from the start",
+        "豆瓣": "Douban",
+        "烂番茄": "Rotten Tomatoes",
+        "导演": "Director",
+        "演员": "Cast",
+        "正在找这部片子的介绍…": "Looking this film up…",
+        "没有这部片子的介绍。": "No description for this one.",
+        "海报、演职员和评分来自维基百科、维基数据": "Poster, credits and ratings from Wikipedia and Wikidata",
+        "这会儿查不到影片资料，过一会儿再打开试试": "Film details aren't available right now. Try again in a moment",
         /* ---------- 播放记录 ---------- */
         "播放记录": "History",
         "读不到播放记录：{0}<br>按确认重试": "Couldn't load your history: {0}<br>Press OK to retry",
@@ -476,9 +501,10 @@ var I18n = (function () {
     var MON = {
         en: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
         es: ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"],
-        pt: ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+        pt: ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"],
+        ru: ["янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.", "нояб.", "дек."]
     };
-    /* 卡片上的日期：今年的不写年。英文「Nov 28, 2025」，西语 / 葡语「28 nov 2025」 */
+    /* 卡片上的日期：今年的不写年。英文「Nov 28, 2025」，西语 / 葡语 / 俄语「28 nov 2025」 */
     function date(d) {
         if (!d) { return ""; }
         var y = d.getFullYear() !== new Date().getFullYear();

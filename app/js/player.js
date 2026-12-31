@@ -240,7 +240,7 @@ var Player = (function () {
 
         /* 高过 1088 的 H.264：Tizen 5.5 / 6.0 的硬件解码器解不了（2026-10-27 诊断日志：四台电视高于 1088 的十四次全是出画面前 code=3，
          * 不高于的十次全成；Tizen 9 放得了；抖音那边同一台 Tizen 6.5 的竖屏 H.264 也是这样，H.265 的竖屏直播却放得了）。
-         * 这台电视放成过一部这么高的（出画面后走了 2 秒），code=3 就不是这个原因。见 docs/播放引擎.md */
+         * 这台电视放成过一部这么高的（出画面后走了 2 秒），code=3 就不是这个原因。见 docs/playback-engine.md */
         var TALL_KEY = "tg.h264tall";
         function tallVideo(sess) {
             var v = null;

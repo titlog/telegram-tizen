@@ -19,7 +19,7 @@ var Store = (function () {
     function setProgress(key, t, d, title) {
         if (!key || !d) { return; }
         var done = t > d * 0.97 || d - t < Math.min(60, d * 0.05);
-        progress[key] = { t: done ? 0 : Math.floor(t), d: Math.floor(d), at: Date.now(), title: title || "", done: done };
+        progress[key] = { t: done ? 0 : Math.floor(t), d: Math.floor(d), at: Date.now(), title: title || "", done: done };      // 再放一次，dropCont 记的 off 就没了
         var keys = Object.keys(progress);
         if (keys.length > 300) {
             keys.sort(function (a, b) { return progress[a].at - progress[b].at; });
@@ -28,6 +28,8 @@ var Store = (function () {
         write(PKEY, progress);
     }
     function getProgress(key) { return progress[key] || null; }
+    /* 不在「继续观看」里列了（影片信息那一页里选的）：看到哪里还留着，再放一次就又列出来 */
+    function dropCont(key) { if (progress[key]) { progress[key].off = true; write(PKEY, progress); } }
 
     /* 每个来源有几个视频（探测结果，主页左边只列有视频的）：id → {n, at, top}。top = 问的时候会话里最后一条消息的编号 */
     var CKEY = mine("tg.srcCount.v1"), counts = read(CKEY, {});
@@ -213,7 +215,7 @@ var Store = (function () {
 
     /* 播放记录（来源栏的「播放记录」）：每人一份，最近的在前，最多 200 条。只存找回它要的东西 ——
      * 哪个会话的第几条消息（mtcute 的文档对象存不进 localStorage，打开时再向 Telegram 取）；网页链接存地址、标题、站名。
-     * {k: fileKey, kind: "video" | "music" | "web", chat, msg, url, site, title, image, at} */
+     * {k: fileKey, kind: "video" | "music" | "web", chat, msg, url, site, title, file, image, at}（file：文件名，认集数用，1.6.0 起） */
     var HKEY = mine("tg.history.v1"), hist = read(HKEY, []);
     function addHistory(h) {
         hist = hist.filter(function (x) { return x.k !== h.k; });
@@ -222,7 +224,21 @@ var Store = (function () {
         write(HKEY, hist);
     }
     function history() { return hist.slice(); }
-    function clearHistory() { hist = []; write(HKEY, hist); }
+    function clearHistory() { hist = []; write(HKEY, hist); ups = {}; write(UKEY, ups); }
+
+    /* 「继续观看」里的下一集：看完一集、找到了下一集就记着，直到它自己有了进度。一部剧一条：剧（哪个会话 + 剧名）→ 和播放记录一样的一条，
+     * 留最近 60 部。下一集还没有（没出、找不到）就把这部剧的拿掉 */
+    var UKEY = mine("tg.upNext.v1"), ups = read(UKEY, {});
+    function setUpNext(series, h) {
+        if (h) { ups[series] = h; } else if (ups[series]) { delete ups[series]; } else { return; }
+        var keys = Object.keys(ups);
+        if (keys.length > 60) {
+            keys.sort(function (a, b) { return ups[a].at - ups[b].at; });
+            keys.slice(0, keys.length - 60).forEach(function (k) { delete ups[k]; });
+        }
+        write(UKEY, ups);
+    }
+    function upNexts() { return Object.keys(ups).map(function (s) { return Object.assign({ series: s }, ups[s]); }); }
 
     function getMoov(key) { return get("moov", key); }
     /* MP4：{start, bytes}（moov 原样）；MKV：{mkv: info}（mkv.js 解析好的头 + Cues）；MPEG-TS：{ts: info}（ts.js 的头），结构化克隆存进去。
@@ -231,11 +247,14 @@ var Store = (function () {
     function putMoov(key, m) { return put("moov", key, m.mkv ? { mkv: m.mkv } : m.ts ? { ts: m.ts } : { start: m.start, bytes: m.bytes }, 12); }
     /* 封面：电影海报（维基百科）或者从片子中间解出来的一帧。{bytes, kind: "poster" | "frame", mime, meta} */
     function getCover(key) { return get("cover", key); }
+    /* 影片信息（film.js）：也放在 cover 那张表里 —— 另开一张表要升库的版本，自动更新退回老版本时老代码就打不开这个库了 */
+    function getFilm(key) { return get("cover", key); }
+    function putFilm(key, film) { return put("cover", key, { film: film || null, made: Date.now() }, 800); }
     function putCover(key, bytes, extra) {
         var v = { bytes: bytes };
         if (extra) { v.kind = extra.kind; v.mime = extra.mime; v.meta = extra.meta; }
         return put("cover", key, v, 800);    // 缩略图 20–40KB，800 张 ~30MB
     }
 
-    return { setProgress: setProgress, getProgress: getProgress, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, fit: fit, setFit: setFit, subStyle: subStyle, setSubStyle: setSubStyle, srcShow: srcShow, setSrcShow: setSrcShow, pin: pin, setPin: setPin, fwdLast: fwdLast, setFwdLast: setFwdLast, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
+    return { setProgress: setProgress, getProgress: getProgress, dropCont: dropCont, setUpNext: setUpNext, upNexts: upNexts, getFilm: getFilm, putFilm: putFilm, srcCount: srcCount, setSrcCount: setSrcCount, noPoster: noPoster, markNoPoster: markNoPoster, noFrame: noFrame, markNoFrame: markNoFrame, lastSource: lastSource, setLastSource: setLastSource, setReopen: setReopen, takeReopen: takeReopen, dropLastSource: dropLastSource, once: once, getPrefs: getPrefs, setPrefs: setPrefs, rate: rate, setRate: setRate, fit: fit, setFit: setFit, subStyle: subStyle, setSubStyle: setSubStyle, srcShow: srcShow, setSrcShow: setSrcShow, pin: pin, setPin: setPin, fwdLast: fwdLast, setFwdLast: setFwdLast, dur: dur, setDur: setDur, searches: searches, addSearch: addSearch, webSources: webSources, setWebSources: setWebSources, webSourceGroups: webSourceGroups, addHistory: addHistory, history: history, clearHistory: clearHistory, getMoov: getMoov, putMoov: putMoov, getCover: getCover, putCover: putCover };
 })();
