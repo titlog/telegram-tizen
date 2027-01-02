@@ -59,6 +59,19 @@ var Player = (function () {
     /* 显示给用户的话（i18n.js）；node 里的离线测试没有 I18n，原样用中文 */
     var tx = typeof I18n !== "undefined" ? I18n.t : function (s) { var a = arguments; return String(s).replace(/\{(\d)\}/g, function (m, i) { return a[+i + 1]; }); };
 
+    /* 播放头已经走过一个洞、停在洞后面那段里（2027-01-02，GRBX-THZZ，Tizen 10）：视频缓冲 [300.000-309.834 310.000-351.084]，声音没断，播放头被声音
+     * 带着走到 310.15 才停，readyState 2。上面「跳过空档」只认播放头还在洞里的；三星和 Chrome 的解码器都停在洞那头等不存在的帧，前面攒着 41 秒也不走，
+     * 10 秒后换播放器重开，五分钟里第二次就报「电视的播放器卡住了」。同一台 559.96 那次播放头正好还在洞里，跳到 560.00 就接着放了 —— 走过了的也一样跳。
+     * 返回洞后面那段的起点（一个关键帧）；不是这种情况返回 -1。洞从哪来还没弄清（桌面上从带前导帧的关键帧切段、缺前导帧都没有洞） */
+    function passedHole(lists, t) {
+        var at = -1;
+        lists.forEach(function (b) {
+            for (var i = 1; i < b.length; i++) {
+                if (b[i][0] <= t && b[i][1] > t + 0.5 && t - b[i][0] < 5 && b[i][0] - b[i - 1][1] < 3) { at = Math.max(at, b[i][0]); }
+            }
+        });
+        return at;
+    }
     /* 开头空档该跳到哪：ranges 是两条轨缓冲的交集（[[开头, 结尾], …]，按时间排好），ct 是播放头。第一段长过半秒的缓冲在播放头后面、
      * 6 秒以内，就跳到它开头；前面不到半秒的碎段不算。不用跳返回 -1。
      * 12-20 3PA8-DSAW（Tizen 9）一部 1 分钟的 1080p HEVC：视频轨 [0.038-0.058] [0.518-60.036]，开头一段 0.02 秒、接着空 0.46 秒，
@@ -884,6 +897,8 @@ var Player = (function () {
                 order.sort(function (x, y) { return tr.offset[x] - tr.offset[y]; });
                 return { key: "s:" + tr.id, tr: tr, got: new Uint8Array(tr.n), order: order };
             });
+            var bt = badTimes(v);
+            if (bt) { R("画面的时间表是坏的：" + bt); throw new Error(tx("这个文件坏了：里面写的画面时间不对")); }
             sess.ms.duration = mv.duration;
             sess.tracks.forEach(function (T) { T.q.push({ buf: Mp4.initSegment(T.tr, T.id), init: true }); pumpSb(T); });
             sess.moovDone = sess.ready = true;
@@ -1006,6 +1021,17 @@ var Player = (function () {
             var e = v && v.elst, first = v && v.n ? Mp4.pts(v, 0) : 0;
             return (e ? "，视频 elst " + e.n + " 段" + (e.delay ? "（开头空编辑 " + e.delay.toFixed(3) + "s）" : "") + "，media_time " + e.mt.toFixed(3) + "s" : "") +
                    (Math.abs(first) > 0.05 ? "，视频首帧在 " + first.toFixed(3) + "s" : "");
+        }
+
+        /* 画面的时间表是坏的（2027-01-01，F2EC-2APK 两部）：30 分钟的片子，视频轨写着 1707129 分钟、首帧在 5568 秒，声音轨正常。数据照进、永远对不上，
+         * 观众对着转圈等满 90 秒。超过 BAD_HOURS 小时的当场说文件坏了。帧间隔长什么样写进日志（是负数被当成正数，还是整张表都是乱的，还不知道） */
+        var BAD_HOURS = 200;
+        function badTimes(v) {
+            if (!v || !v.n || v.duration < BAD_HOURS * 3600) { return ""; }
+            var d = [], i, far = 0, lo = 0, hi = 0, hour = 3600 * v.timescale;
+            for (i = 1; i < v.n; i++) { var x = v.dts[i] - v.dts[i - 1]; if (i <= 8) { d.push(x); } if (x > hour) { far++; } }
+            for (i = 0; v.cto && i < v.n; i++) { lo = Math.min(lo, v.cto[i]); hi = Math.max(hi, v.cto[i]); }
+            return "时间刻度 " + v.timescale + "，" + v.n + " 帧，头几个间隔 " + d.join(" ") + "，超过一小时的 " + far + " 个，合成偏移 " + lo + "…" + hi;
         }
 
         /* 隔行的 H.264（SPS 的 frame_mbs_only_flag = 0）也记一笔：11-30 一台 Tizen 10 上 avc1.640029 1080p 25fps 一进 init 段就
@@ -1430,6 +1456,15 @@ var Player = (function () {
                         }
                     }
                 }
+                /* 走过了空档停住的（passedHole）：回到洞后面的关键帧。一个洞只试一次，不行就照旧走下面的「播放头停了」 */
+                if (!video.paused && video.playbackRate !== 0 && video.readyState === 2 && !sess.seekAt && !video.seeking && Math.abs(t - anchorT) < MOVE && now - anchorAt > 900) {
+                    var hole = passedHole(sess.tracks.map(function (T) { var b = sbBuffered(T), l = []; for (var x = 0; b && x < b.length; x++) { l.push([b.start(x), b.end(x)]); } return l; }), t);
+                    if (hole >= 0 && sess.holeAt !== hole) {
+                        sess.holeAt = hole;
+                        R("走过了空档，停在 " + t.toFixed(2) + " → 回到 " + hole.toFixed(2) + "（各轨 " + api.debug() + "）");
+                        video.currentTime = hole + 0.02;
+                    }
+                }
                 /* 暂停着：卡住的起点清掉（2026-12-13）。以前暂停期间整段跳过、stuckAt 原样留着：暂停前那一跳正好「没走」的话，暂停几分钟
                  * 再按接着放，第一跳就同时满足「卡了 20 秒」和「20 秒没字节」（攒够了不下），当场重开、扔掉六七十秒的缓冲 ——
                  * 12-10 7hxy3b23 三次（暂停 150–612 秒）都是「0 秒前按的接着放」，2 秒后那行「（没走）」就是这次重开造成的 */
@@ -1637,5 +1672,5 @@ var Player = (function () {
         return api;
     }
 
-    return { create: create, CH: CH, readRange: readRange, learnAacRate: learnAacRate, startGap: startGap, zeroRun: zeroRun };
+    return { create: create, CH: CH, readRange: readRange, learnAacRate: learnAacRate, startGap: startGap, passedHole: passedHole, zeroRun: zeroRun };
 })();

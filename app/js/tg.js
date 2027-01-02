@@ -358,6 +358,16 @@ var TG = (function () {
         return merged(c, limit || 40);
     }
 
+    /* 最近新增（issue #16，2027-01-02）：所有会话里新发的视频混在一起，新的在前。搜索那个接口不给词、只给「视频」「文件」就是它
+     * （官方客户端搜索里的「媒体」页也是这样问的），一次就回，不用一个个会话去问。音乐不要。用法同 videos */
+    function recent(cursor, limit) {
+        var c = cursor || { runs: [
+            run(function (next) { return client.searchGlobal({ query: "", filter: VIDEO, limit: 40, offset: next }); }, isVideoMsg),
+            run(function (next) { return client.searchGlobal({ query: "", filter: DOCS, limit: 40, offset: next }); }, isVideoDoc)
+        ] };
+        return merged(c, limit || 40);
+    }
+
     /* ---------- 字幕文件（.srt / .ass 和片子发在同一个群里） ---------- */
 
     var subFiles = {};      // 会话 id → {消息 id: {name, date, id, doc, size}}
@@ -1041,7 +1051,7 @@ var TG = (function () {
 
     return {
         init: init, me: me, login: login, logout: logout, sources: sources, videos: videos, links: links, videoCount: videoCount, thumb: thumb, cover: cover, source: source,
-        search: search, subtitlesFor: subtitlesFor, download: download, byRefs: byRefs,
+        search: search, recent: recent, subtitlesFor: subtitlesFor, download: download, byRefs: byRefs,
         targets: targets, forward: forward, forwardWhy: forwardWhy, protectedMsg: protectedMsg,
         describe: describe,
         mode: function () { return mode; },

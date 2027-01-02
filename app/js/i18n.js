@@ -433,6 +433,11 @@ var I18n = (function () {
 
         /* ---------- 继续观看、影片信息 ---------- */
         "继续观看": "Continue watching",
+        "最近新增": "Recently added",
+        "读不到最近新增的视频：{0}<br>按确认重试": "Couldn't load the recently added videos: {0}<br>Press OK to retry",
+        "这些群和频道里还没有视频。": "No videos in these groups and channels yet.",
+        "网站不给这个链接了（HTTP {0}），多半是过期了或者删掉了": "The website no longer serves this link (HTTP {0}). It has probably expired or been removed",
+        "这个文件坏了：里面写的画面时间不对": "This file is damaged: the picture times in it are wrong",
         "读不到看了一半的片子：{0}<br>按确认重试": "Couldn't load what you were watching: {0}<br>Press OK to retry",
         "没有看到一半的片子了。": "Nothing left to finish.",
         "下一集 · {0}": "Next episode · {0}",

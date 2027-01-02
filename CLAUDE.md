@@ -14,7 +14,7 @@ Starting point (2026-10-01): Telegram groups and channels contain a lot of video
 there was no usable client on the TV. The app now also plays web links and music posted in groups.
 
 ```
-app/js/app.js     UI and remote: sign-in (QR), home page (sources on the left, grid on the right), player overlay, ↓ menu (speed / audio track / subtitles), next episode, Continue watching, film info, search, music screen
+app/js/app.js     UI and remote: sign-in (QR), home page (sources on the left, grid on the right), player overlay, ↓ menu (speed / audio track / subtitles), next episode, Continue watching, Recently added, film info, search, music screen
 app/js/tg.js      the Telegram layer: sources (Saved Messages, groups/channels), the videos and songs in a source (the 「视频」 (video), 「文件」 (file) and 「音乐」 (music) streams merged), search, subtitle files in groups, covers, the data source for the player, forwarding
 app/js/player.js  playback engine: MediaSource + two SourceBuffers for audio and video, reads samples in the order of their position in the file, builds segments of ~1 second; MKV is unpacked into blocks through mkv.js
 app/js/mp4.js     our own progressive MP4 → fMP4: sample tables in TypedArrays, binary search for keyframes, builds moof+mdat (replaced mp4box); also recognises tx3g subtitle tracks
@@ -119,6 +119,7 @@ zsh tools/deploy.sh --samples                    # walks through the films of th
                                                  # whether the download MKV drops after reading the header is cut off (63 steps, about 6 minutes); first start RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --fit                        # picture size (issue #14): 21:9 / 4:3 test videos, each in five picture settings for 10 seconds each; starts only after OK is pressed on the remote, needs someone watching in front of the TV; also opens 「来源栏显示哪些」 ("Choose what the source list shows"); first start RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --film                       # ↓ opens the menu, Continue watching, film info (asks the real Wikipedia), pages fit the screen; plays The General from archive.org (16 steps, about 4 minutes); SELF=film node test/ui-emu.mjs runs the same steps on the desktop
+zsh tools/deploy.sh --recent                     # Recently added on the real account (issue #16: answers, order, nothing missing, plays), then a hole cut into the video buffer must not stop playback (13 steps, 1 minute); first start RATE=0 LAT=0 node test/serve.mjs
 zsh tools/deploy.sh --live                       # the open source follows changes in Telegram (issue #15): schedules a forward of one video into Saved Messages 30 seconds later, Telegram pushes it when due and the grid gains it by itself, then deletes it (6 steps, 1–3 minutes)
 zsh tools/deploy.sh --forward                    # walks through forwarding on the real account: red-key list, Back cancels, forwarding into Saved Messages, Saved Messages is among the sources, deleting it again, pressing it while a video plays (10 steps, 1 minute)
 zsh tools/deploy.sh --legacy                     # forces the old-TV mtcute on this TV (which has BigInt): plays the same video once with the normal one and once with the old one for comparison
@@ -127,12 +128,12 @@ TG_UPDATE_MANIFEST=… zsh tools/deploy.sh --wakeupdate   # switching to the dow
 node ../bilibili-tizen/tools/diag-logs.mjs --app telegram-tizen   # reads what other people's TVs have sent (--device code / <id>)
 zsh tools/release.sh                             # release package → dist/telegram-tizen-<version>.wgt
 node test/serve.mjs & node test/run.mjs media/a_h264_fast.mp4 "media/b_h264_moovend.mp4?start=30"   # after changing player.js (simulated situations: ?stall= (&drain=1 / &flood=N) / ?fatal=1 / ?resume= (&prestuck=1) / ?ref=1 / ?headstall= / ?corrupt=&freeze= / ?freezefatal= / ?prepause=1 / ?seekjank= (with LAT=1500) / ?nostart=1 / n_nomoov.mp4 / p_gap1s.mp4 / o_opus441.mp4 / z_zerohead.mkv, see the header of player.html)
-node test/serve.mjs & node test/ui-emu.mjs       # after changing the UI, look at logs/ui-*.png (ONLY=cont / film / keys / mkv / acct / music / history / speed / fit / substyle / show / live / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken runs only that part; ONLY=gone / pin / hide run only when asked for alone (they change accounts / change the ticks); UILANG=en for the English UI)
+node test/serve.mjs & node test/ui-emu.mjs       # after changing the UI, look at logs/ui-*.png (ONLY=cont / recent / refused / film / keys / mkv / acct / music / history / speed / fit / substyle / show / live / stuck / fwd / report / alt / mute / slow / scan / lang / ia / wake / broken runs only that part; ONLY=gone / pin / hide run only when asked for alone (they change accounts / change the ticks); UILANG=en for the English UI)
 ```
 **During self-tests the app exits by itself when free memory drops below 150 MB** (log 「中止：内存只剩…」 ("aborted: only …
 memory left"), 12-30: when memory is eaten up the whole TV hangs, the remote does nothing, and the user has to restart
 it). **As soon as a self-test build (--diag / --loginexpiry / --samples / --music / --forward / --fit / --live /
---wakeupdate) is done, run `zsh tools/deploy.sh` to put the normal build back** (after `--wakeupdate` the TV is running
+--recent / --wakeupdate) is done, run `zsh tools/deploy.sh` to put the normal build back** (after `--wakeupdate` the TV is running
 the test version's update bundle, so the normal build put back needs a higher version number than that).
 
 ## What to know before changing code
@@ -227,7 +228,9 @@ the test version's update bundle, so the normal build put back needs a higher ve
   cause `stuck`, and app.js reopens unchanged with a new MediaSource (`tryFresh`, once per five minutes; for stops like
   HA8P on 12-13, where the timers keep running and the data is there; issue #10 was first taken for this, but was really
   the memory problem above); after 3 seconds stopped it first writes a line, saves the log and marks 「画面停住了」 ("the
-  picture stopped"). → [docs/playback-engine.md](docs/playback-engine.md)
+  picture stopped"). **If the playhead has walked past a hole in the video buffer and stands still, it goes back to the
+  keyframe behind the hole** (`passedHole`, 1.7.0), without a new player; a file whose times are impossible is reported
+  as damaged at once (`badTimes`). → [docs/playback-engine.md](docs/playback-engine.md)
 - **Audio the TV can't decode**: DTS, TrueHD, ALAC, and **FLAC, which it claims to support** (neither MSE nor `<audio>`
   decodes it). A FLAC track in a video is treated as unplayable; FLAC in music is decoded to WAV in software by flac.js
   (a large WAV that `<audio>` refuses is played through Web Audio instead, `pcmPlayer`; real .wav files are read as PCM
@@ -259,7 +262,8 @@ the test version's update bundle, so the normal build put back needs a higher ve
   shows")** (issue #14, one per account): what is unticked does not appear in the source list, search results, history
   or the forward list, and 「以后新出现的：不显示」 ("new ones: hide") = only what is ticked is shown; **anything put into the
   source list goes through `setRail`, and every place that lists videos goes through `itemShown`**; 「继续观看」 ("Continue
-  watching") is derived from the history and goes through `shown` first: hidden groups must not make this item appear.
+  watching") is derived from the history and goes through `shown` first: hidden groups must not make this item appear;
+  「最近新增」 ("Recently added", issue #16) lists only chats that are in the source list (`recentShown`).
   1.4.1 has an optional PIN: **normally no trace is left in the source list** (the user: a hint that something is hidden
   only gives it away); the first row of this page shows them temporarily, and going to the background / exiting / 「锁上」
   ("Lock") hides them again (`relock`). 1.4.3: **each chat's tick is remembered separately** (`keep` / `hid`; only chats

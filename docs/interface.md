@@ -24,6 +24,8 @@ day.
   the entry is not there. It is derived from the history + how far each was watched, not recorded separately; a series
   lists only the episode watched most recently, and once that is finished it is replaced by the next one
   (`Store.upNexts()`, `tg.upNext.v1`). Hidden groups do not count. `ONLY=cont node test/ui-emu.mjs`.
+- **Recently added** (「最近新增」, issue #16, 2027-01-02): between Continue watching and History: the newest videos of all the groups and channels in the source list, mixed, newest first.
+  Not there when the list has only one chat. `ONLY=recent node test/ui-emu.mjs`, on the TV `--recent`.
 - **Film details** (2026-12-31): hold OK on the grid. Films are looked up in Wikipedia + Wikidata (film.js); for
   everything else the channel's caption is shown. `node test/film.mjs`, `ONLY=film node test/ui-emu.mjs`.
 - **History** (in the source list, 2026-10-26): an entry is recorded as soon as playback starts (for music, only the
@@ -388,6 +390,15 @@ then the interface was made bilingual too.
   old code could not open it.
 - Fixed along the way: when stripping quality words, `DV` and `HD` were not matched as whole words, so "Adventure" minus
   DV became "A enture", and English titles containing those letters never found a poster.
+
+### Recently added (issue #16, 2027-01-02)
+
+- The request: an entry at the top of the list with a mix of the recent videos of all channels. Reasonable: until now the only way to see whether anything new had arrived was to open the channels one by one.
+- **How**: `TG.recent` asks `messages.searchGlobal` with an empty query, once for videos and once for files — the same thing the official apps do on the media page of their search — so it is two requests, not
+  three per chat. On the reference TV the first 40 arrive in 0.3–0.5 seconds; `--recent` then asks every source for its newest videos and compares: none were missing.
+- **What is listed**: only chats that are in the source list (`recentShown`): archived chats, chats that were hidden and chats the list doesn't show stay out, and hidden ones must not show through here either.
+  A video forwarded to several chats is listed once, at its newest place. No music and no web links. If a page leaves fewer than 12, the next one is fetched at once, at most 5 pages.
+- No total under the title: Telegram reports the total of the whole account. Like search and history it isn't remembered as the last source, and it doesn't follow pushes: opening it again refreshes it.
 
 ### Forward (issue #8, 2026-12-19)
 

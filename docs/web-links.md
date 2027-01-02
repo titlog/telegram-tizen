@@ -213,3 +213,9 @@ video page still a video; two pages 48 + 48 (1130 + 239ms); the first video in t
 round Sita 1080p 「连着放 30 秒」 ("30 seconds of continuous playback") stuttered 6 times (archive.org only gave 0.70 MB/s at
 that time and the film needs 0.9); the same day before the change, at 15:27, it also stuttered like this once, while
 16:10 / 16:21 both passed, so it has nothing to do with the list.
+
+### A link the site no longer serves (2027-01-02)
+
+- F2EC-2APK opened a direct MP4 link it had played before (it resumed at 2:07): the probe got HTTP 403, `video.src` was tried as usual and failed too, and the screen said "video error 4" with the issue code. When the probe was
+  answered with 401 / 403 / 404 / 410 and the TV's player then fails as well, it now says that the website no longer serves the link, and it is not an incident. `video.src` is still tried first: some sites only
+  refuse requests with a `Range` or from a page. `ONLY=refused node test/ui-emu.mjs`.

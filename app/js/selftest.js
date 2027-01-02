@@ -18,7 +18,7 @@
  * 派发和遥控器一样的 keydown。最后一行 SELFTEST: 结束，全部通过 / N 步失败。⚠️ 测完马上 zsh tools/deploy.sh 装回正常构建。 */
 (function () {
     "use strict";
-    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate", "forward", "fit", "live", "speed", "film"].indexOf(SELFTEST) < 0) { return; }
+    if (typeof SELFTEST === "undefined" || ["diag", "loginexpiry", "samples", "music", "legacy", "wakeupdate", "forward", "fit", "live", "speed", "film", "recent"].indexOf(SELFTEST) < 0) { return; }
 
     var fails = 0, steps = 0;
     function R(s) { Log.report("SELFTEST", s); }
@@ -361,6 +361,9 @@
                 return appendSB.call(this, buf);
             };
         }
+        /* expect.hole（2027-01-02，GRBX-THZZ）：视频缓冲里这个关键帧前面挖掉 0.17 秒 */
+        var vsb = null;
+        if (expect.hole) { MediaSource.prototype.addSourceBuffer = function (mime) { var sb = addSB.call(this, mime); if (!/^audio/.test(mime)) { vsb = sb; } return sb; }; }
         /* expect.midFreeze（12-20）：出画面 3 秒后，下一段视频数据进去之前主线程堵 6 秒（冒充切到后台 / 页面冻住），这一段换成坏的（只一段）——
          * 冒充 12-19 F2EC-2APK 切到后台 25 秒回来 PIPELINE_ERROR_INVALID_STATE。要在出错的地方原样重开、接着放，不报错、不当出事 */
         var midArmed = false;
@@ -514,6 +517,16 @@
                       document.getElementById("perr").style.display !== "block" && !incidents.length,
                       (fresh ? (freshMs / 1000).toFixed(1) + " 秒换新的重开" : "20 秒没换新的重开") + "，" + (marked || "没标上") + "，提示「" + said2 + "」，" + ts.toFixed(1) + " → " + vid().currentTime.toFixed(1) +
                       "，标记" + (/"stuck"/.test(lifeS) ? "还在" : "收掉了") + (incidents.length ? "，出事：" + incidents.join(" / ") : "") + "，" + stateNow());
+            }
+            if (ok && expect.hole) {
+                var H = expect.hole;
+                var rdy = vsb && await until(function () { return !vsb.updating && vsb.buffered.length && vsb.buffered.end(vsb.buffered.length - 1) > H + 5 ? true : null; }, 5000);
+                var n0 = rdy ? vsb.buffered.length : 0;
+                if (rdy) { vsb.remove(H - 0.17, H); await until(function () { return !vsb.updating ? true : null; }, 3000); }
+                check("视频缓冲里挖出一个洞", rdy && vsb.buffered.length > n0 && vid().currentTime < H - 1, rdy ? "t=" + vid().currentTime.toFixed(1) + "，" + ranges(vsb) : stateNow());
+                var past = await until(function () { return vid().currentTime > H + 4 && !vid().paused ? true : null; }, 30000);
+                var hop = logs.filter(function (l) { return /^(走过了空档|跳过空档)/.test(l); });
+                check("洞后面自己接着放，没有重开", !!past && !logged(/重开|卡住了/), (hop.join(" / ") || "没有跳（电视自己过去了）") + "；" + stateNow());
             }
             if (ok && expect.speed) { await speedSteps(logged); }
             if (ok && expect.rateKept) {
@@ -1079,6 +1092,60 @@
         }
     }
 
+    /* 最近新增（issue #16）：真账号上问一次（搜索接口不给词），看答不答、多久、顺序、是不是都在来源栏里；打开、往下翻、放第一部、退出来。
+     * 接着造一次 GRBX 那样的洞（2027-01-02）：放着的时候把视频缓冲里关键帧前面 0.17 秒挖掉，播放头走过去停住之后要自己回来接着放，不重开 */
+    async function recentRun() {
+        var A = window.__app, back = null;
+        R("开始");
+        try {
+            var home = await until(function () { return A.screen() === "home" && A.item() ? true : null; }, 90000);
+            check("到主页、网格上有东西", !!home, "现在是 " + A.screen());
+            back = A.src();
+            await until(function () { return A.rail().length ? true : null; }, 20000);
+            var t0 = performance.now(), raw = await TG.recent(undefined, 40);
+            check("Telegram 不给词也答（视频和文件两路）", raw.items.length > 0, raw.items.length + " 个，" + Math.round(performance.now() - t0) + "ms，还有下一页 " + !!raw.next);
+            t0 = performance.now();
+            await A.openSrc({ id: "__recent", title: T("最近新增"), kind: "recent" });
+            var ms = Math.round(performance.now() - t0), L = A.list(), rail = A.rail().map(String), chats = {};
+            L.forEach(function (x) { chats[x.msg.chat.id] = 1; });
+            check("打开「最近新增」", L.length > 0, L.length + " 个，来自 " + Object.keys(chats).length + " 个群 / 频道，" + ms + "ms，第一个是 " + Math.round((Date.now() - L[0].date) / 3600000) + " 小时前的");
+            check("都是来源栏里有的", L.every(function (x) { return rail.indexOf(String(x.msg.chat.id)) >= 0; }), "来源栏 " + rail.length + " 个");
+            check("新的在前", L.every(function (x, i) { return !i || L[i - 1].date >= x.date; }));
+            var k = L.map(function (x) { return x.fileKey; });
+            check("没有重复的", k.every(function (x, i) { return k.indexOf(x) === i; }));
+            /* 有没有漏的：来源栏里每个会话自己问一遍最新的视频，比这一页最老的新的都该在里面 */
+            var old = L[L.length - 1].date, miss = [], asked = 0;
+            for (var q = 0; q < A.rail().length && asked < 12; q++) {
+                var one;
+                try { one = await TG.videos(A.rail()[q], undefined, 5); } catch (e) { continue; }        // 网页列表、进不去的
+                asked++;
+                one.items.forEach(function (x) { if (x.kind !== "music" && x.date > old && k.indexOf(x.fileKey) < 0) { miss.push(asked + " 号来源 " + x.date.toISOString().slice(0, 16)); } });
+                await wait(300);
+            }
+            check("来源栏里每个群最新的几部都没漏", asked > 0 && !miss.length, "对了 " + asked + " 个来源" + (miss.length ? "，漏了 " + miss.slice(0, 5).join("、") : ""));
+            if (raw.next) {
+                for (var i = 0; i < 40 && A.list().length === L.length; i++) { tap(40); await wait(250); }
+                check("往下翻接着取", A.list().length > L.length, L.length + " → " + A.list().length);
+                for (i = 0; i < 40 && A.focus() > 2; i++) { tap(38); await wait(60); }
+            }
+            /* 最上面一排里挑一部放（不动它原来看到哪：放之前记下、放完还原） */
+            var it = A.list()[A.focus()], p0 = Store.getProgress(it.fileKey);
+            tap(13);
+            var ok = await until(playing((p0 && !p0.done ? p0.t : 0) + 0.5), 60000);
+            check("从里面放得起来", !!ok, stateNow());
+            await wait(3000);
+            await backHome();
+            check("退出来还在「最近新增」", A.src() && A.src().id === "__recent" && A.list()[A.focus()] && A.list()[A.focus()].fileKey === it.fileKey, A.src() && A.src().id);
+            if (p0) { Store.setProgress(it.fileKey, p0.t, p0.d, it.title); }
+            await localPlay("opengop/o_hevc.mkv", "open GOP 的 HEVC MKV 放起来", { hole: 10.031 });
+        } catch (e) { check("没出异常", false, e && (e.message || e)); }
+        finally {
+            if (back) { try { await A.openSrc(back); } catch (e) {} }
+            R(fails ? "结束，" + fails + "/" + steps + " 步失败" : "结束，全部通过（" + steps + " 步）");
+        }
+    }
+    function ranges(sb) { var s = []; for (var i = 0; i < sb.buffered.length; i++) { s.push(sb.buffered.start(i).toFixed(3) + "-" + sb.buffered.end(i).toFixed(3)); } return s.join(" "); }
+
     /* 画面（issue #14）：见文件头的 --fit。每一步记下 <video> 的框（getBoundingClientRect）和 style，屏幕上方一条半透明的字说该看到什么
      * （不完全不透明：盖住视频的层完全不透明时新框送不出去，douyin 那边的教训） */
     async function fitRun() {
@@ -1238,5 +1305,5 @@
         }
     }
 
-    setTimeout(SELFTEST === "film" ? filmRun : SELFTEST === "speed" ? speedRun : SELFTEST === "live" ? liveRun : SELFTEST === "fit" ? fitRun : SELFTEST === "forward" ? forwardRun : SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
+    setTimeout(SELFTEST === "recent" ? recentRun : SELFTEST === "film" ? filmRun : SELFTEST === "speed" ? speedRun : SELFTEST === "live" ? liveRun : SELFTEST === "fit" ? fitRun : SELFTEST === "forward" ? forwardRun : SELFTEST === "wakeupdate" ? wakeRun : SELFTEST === "diag" ? diagRun : SELFTEST === "samples" ? samplesRun : SELFTEST === "music" ? musicRun : SELFTEST === "legacy" ? legacyRun : loginExpiryRun, 500);
 })();

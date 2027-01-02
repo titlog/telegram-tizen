@@ -1,4 +1,4 @@
-/* player.js 的 startGap（开头空档跳到哪）和 zeroRun（开头几个 0），跑真的 app/js/player.js：
+/* player.js 的 startGap（开头空档跳到哪）、passedHole（播放头走过了洞停住，回到哪）和 zeroRun（开头几个 0），跑真的 app/js/player.js：
  *   node test/start-gap.mjs
  * 为什么：12-20 3PA8-DSAW（Tizen 9）视频轨 [0.038-0.058] [0.518-60.036]，开头一段 0.02 秒、接着空 0.46 秒 —— 以前只看第一段，
  * 不到半秒不跳，「90 秒没出画面」；12-21 PTZ8-66V9 一部 .mkv 开头全是 0，说的是「No moov」（2026-12-22）。
@@ -12,7 +12,7 @@ import vm from 'node:vm';
 const ctx = { console, Promise, setTimeout, clearTimeout, performance, AbortController, Uint8Array, Error, Math, Date };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(new URL('../app/js/player.js', import.meta.url), 'utf8') + '\nthis.Player = Player;', ctx);
-const { startGap, zeroRun } = ctx.Player;
+const { startGap, passedHole, zeroRun } = ctx.Player;
 
 let failures = 0;
 function t(name, fn) {
@@ -46,6 +46,26 @@ t('没有缓冲：不跳', () => {
 });
 t('续播：起点 1825，交集从 1825.3 开始，跳过去', () => {
   assert.equal(startGap([[1825.3, 1890]], 1825), 1825.3);
+});
+
+/* 2027-01-01 GRBX-THZZ（Tizen 10）日志里的四次 */
+const AUD = [[295.168, 376.832]];
+t('GRBX：播放头走过 309.834–310.000 的洞、停在 310.15：回到 310', () => {
+  assert.equal(passedHole([[[300, 309.834], [310, 351.084]], AUD], 310.15), 310);
+});
+t('GRBX：后面还有一个洞，只认播放头所在那段前面的', () => {
+  assert.equal(passedHole([[[710, 719.834], [720, 729.834], [730, 735.874]], [[705.088, 781.248]]], 720.08), 720);
+});
+t('没有洞（一段到底）、播放头在第一段里：不动', () => {
+  assert.equal(passedHole([[[300, 351]], AUD], 310.15), -1);
+  assert.equal(passedHole([[[300, 309.834], [310, 351.084]], AUD], 305), -1);
+});
+t('洞过去 5 秒以上、洞宽 3 秒以上（跳转留下的旧缓冲）：不是这个原因，不动', () => {
+  assert.equal(passedHole([[[300, 309.834], [310, 351.084]], AUD], 316), -1);
+  assert.equal(passedHole([[[100, 130], [310, 351.084]], AUD], 310.15), -1);
+});
+t('SourceBuffer 读不到（出错被摘掉了）：不动', () => {
+  assert.equal(passedHole([[], []], 310.15), -1);
 });
 
 t('zeroRun：开头 16 字节全是 0', () => {

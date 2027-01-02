@@ -194,6 +194,19 @@ var TG = (function () {
     search: async function (q) { await new Promise(function (r) { setTimeout(r, 200); });
       if (q === "__fail__") { throw new Error("FLOOD_WAIT_30"); }
       var list = EXTRA.filter(function (it) { return it.title.indexOf(q) >= 0; }); return { items: list, next: undefined, total: list.length }; },
+    /* 最近新增（ONLY=recent）：第一页混着来源栏里的两个群、一个没列的会话（9）、同一部转到两个群里的；第二页是同一批换了编号的。stub.recent=fail 出错 */
+    recent: async function (cur) { window.__recents = (window.__recents || 0) + 1; await new Promise(function (r) { setTimeout(r, 200); });
+      if (localStorage.getItem("stub.recent") === "fail") { throw new Error("Telegram API error 500: INTERNAL"); }
+      var n = cur || 0, t = Date.now() - n * 86400000, list = [];
+      ITEMS.slice(0, 6).forEach(function (it, i) {
+        var chat = i % 2 ? { id: 1, title: "视频分享群" } : { id: 2, title: "一个名字特别长的频道名字特别长的频道" };
+        var x = Object.assign({}, it, { date: new Date(t - i * 3600000), msg: { id: 1000 + n * 10 + i, chat: chat }, chatTitle: chat.title });
+        if (n) { x.key += "#" + n; x.fileKey += "#" + n; }
+        list.push(x);
+        if (i === 1) { list.push(Object.assign({}, x, { key: x.key + "-dup", msg: { id: 5000, chat: { id: 2 } }, chatTitle: "一个名字特别长的频道名字特别长的频道" })); }
+        if (i === 2) { list.push(Object.assign({}, EXTRA[0], { date: new Date(t), msg: { id: 6000 + n, chat: { id: 9 } }, chatTitle: "没列的会话" })); }
+      });
+      return { items: list, next: n < 3 ? n + 1 : undefined, total: 9999 }; },
     subtitlesFor: async function (it) { return SUBS[it.fileName] || []; },
     /* 播放记录：按「会话 + 消息编号」找回（真的 tg.js 是 getMessages）。网页链接按地址 */
     byRefs: async function (refs) {
@@ -681,6 +694,50 @@ const railNames = () => page.evaluate(() => [...document.querySelectorAll('#rail
 const cardsNow = () => page.evaluate(() => [...document.querySelectorAll('.card')].map(c => c.querySelector('.title').textContent + '〔' + c.querySelector('.meta').textContent + '〕'));
 const watch = async (at) => { await page.waitForFunction(() => document.getElementById('v').currentTime > 0.3, null, { timeout: 15000 }); await page.evaluate((t) => window.__app.seekTo(t), at); await sleep(2500); await key(10009); await sleep(700); };
 
+/* ---------- 最近新增（ONLY=recent；issue #16）：来源栏里那些群新发的混在一起；没列的会话、藏起来的、转了两份的不出现；往下翻接着取；
+ * 从里面放一部、退出来还在原处；读不到时说清楚；只剩一个群时没有这一项 ---------- */
+if (process.env.ONLY === 'recent') {
+  const RE = /^(最近新增|Recently added)$/;
+  await key(37, 3);
+  const names = await railNames(), ri = names.findIndex(x => RE.test(x));
+  must('来源栏里有「最近新增」，在「播放记录」上面', ri > 0 && /播放记录|History/.test(names[ri + 1]), names);
+  await shot('50-recent-rail');
+  await railTo(RE);
+  let c = await cardsNow();
+  must('两个群的混在一起，卡片上写着是哪个群的', c.length >= 12 && /视频分享群/.test(c.join()) && /一个名字特别长/.test(c.join()), c);
+  /* 假数据：每页从 0 点起一小时一个，第二页整体早一天；按日期顺序 = 卡片上的编号不减 */
+  must('两页接在一起，先新后旧', /#/.test(c.slice(6).join()) || c.length >= 10, c);
+  must('没列的会话不出现', !/没列的会话/.test(c.join()), c);
+  const keys = await page.evaluate(() => window.__app.items());
+  must('同一部只列一次', new Set(keys).size === keys.length, keys);
+  must('标题下面不写总数', (await txt('#src-sub')) === '', await txt('#src-sub'));
+  await shot('51-recent');
+  await key(40, 8); await sleep(1500);
+  const more = (await cardsNow()).length;
+  must('往下翻接着取', more > c.length && await page.evaluate(() => window.__recents) === 4, [c.length, more, await page.evaluate(() => window.__recents)]);
+  await key(38, 10); await key(39);
+  const fc = await page.evaluate(() => (document.querySelector('.card.focus') || {}).id);
+  await key(13);
+  await page.waitForFunction(() => document.getElementById('v').currentTime > 0.3, null, { timeout: 15000 });
+  await key(10009); await sleep(800);
+  must('放完一部退出来：还在「最近新增」，光标在那一部', RE.test(await txt('#src-title')) && await page.evaluate(() => (document.querySelector('.card.focus') || {}).id) === fc, [await txt('#src-title'), await page.evaluate(() => (document.querySelector('.card.focus') || {}).id)]);
+  /* 藏起来一个群 */
+  await page.evaluate(() => { const s = Store.srcShow(); s.hid['1'] = 1; delete s.keep['1']; Store.setSrcShow(s); });
+  await page.reload(); await sleep(2500);
+  await railTo(RE);
+  c = await cardsNow();
+  must('藏起来的群里的不出现', c.length > 0 && !/视频分享群/.test(c.join()), c);
+  await page.evaluate(() => localStorage.setItem('stub.recent', 'fail'));
+  await railTo(RE);
+  must('读不到：说清楚、能重试', /读不到最近新增|Couldn't load the recently/.test(await txt('#empty')) && !(await cardsNow()).length, await txt('#empty'));
+  await shot('52-recent-fail');
+  await page.evaluate(() => { localStorage.removeItem('stub.recent'); const s = Store.srcShow(); s.mode = 'only'; s.keep = { 2: 1 }; s.hid = {}; Store.setSrcShow(s); });
+  await page.reload(); await sleep(2500);
+  await key(37, 3);
+  must('只剩一个群：没有「最近新增」', !(await railNames()).some(x => RE.test(x)), await railNames());
+  console.log(bad.length ? '✗ ' + bad.length + ' 步没过' : '最近新增：全部通过');
+}
+
 if (process.env.ONLY === 'cont') {
   await key(37, 3);
   must('什么都没看过：来源栏里没有「继续观看」', !(await railNames()).some(x => /继续观看|Continue watching/.test(x)), await railNames());
@@ -690,7 +747,7 @@ if (process.env.ONLY === 'cont') {
   must('第一次退出来提示按住确认', /按住确认|Hold OK/.test(await txt('#toast')), await txt('#toast'));
   await key(37, 3);
   const names = await railNames(), ci = names.findIndex(x => /^(继续观看|Continue watching)$/.test(x));
-  must('看了一半：来源栏里多出「继续观看」，在「播放记录」上面', ci > 0 && /播放记录|History/.test(names[ci + 1]), names);
+  must('看了一半：来源栏里多出「继续观看」，在「最近新增」「播放记录」上面', ci > 0 && /最近新增|Recently/.test(names[ci + 1]) && /播放记录|History/.test(names[ci + 2]), names);
   await shot('40-cont-rail');
   await railTo(/^(继续观看|Continue watching)$/);
   let c = await cardsNow();
@@ -1669,6 +1726,22 @@ if (process.env.ONLY === 'lang') {
   ok(await page.evaluate(() => localStorage.getItem('tg.lang.menu')) === '1', '菜单里选的记下了 tg.lang.menu');
 }
 /* ---------- MPEG-TS（ONLY=ts 才跑）：放、退出来再放（缓存的头）、缓存项是空的（1.2.13 存坏的）再放 ---------- */
+/* ---------- 网站不给的直链（ONLY=refused，2027-01-02）：MP4 直链回 403，电视的播放器跟着 video error 4 → 说链接过期了，不放 issue 码、不当出事；
+ * 网站给、内容放不了的照旧报 ---------- */
+if (process.env.ONLY === 'refused') {
+  for (const [st, want] of [[403, true], [500, false]]) {
+    const u = 'http://localhost:8768/gone-' + st + '.mp4';
+    await page.route(u, r => r.fulfill({ status: st, body: 'no' }));
+    await page.evaluate((u) => { window.__inc = []; Diag.incident = (r) => window.__inc.push(r);
+      window.__app.play({ kind: 'web', key: 'web:' + u, fileKey: 'web:' + u, url: u, site: 'direct', doc: null, title: '直链', size: 0, duration: 0, date: new Date(), info: { year: '', rating: '', director: '' } }); }, u);
+    await page.waitForFunction(() => document.getElementById('perr').style.display === 'block', null, { timeout: 15000 });
+    const t = await txt('#perr'), inc = await page.evaluate(() => window.__inc), qr = await page.evaluate(() => !!document.querySelector('#perr canvas, #perr svg, #perr img, #perr table'));
+    must(want ? '403：说链接过期了，不当出事、不放码' : '500：照旧报 video error、当出事', want ? /不给这个链接了（HTTP 403）/.test(t) && !inc.length && !qr : /video error/.test(t) && inc.length === 1, [t, inc, qr]);
+    await shot('53-refused-' + st);
+    await key(10009); await sleep(600);
+  }
+}
+
 if (process.env.ONLY === 'ts') {
   const ring = () => page.evaluate(() => Diag._test.ring().join('\n'));
   const ok = (c, m) => console.log('  ' + (c ? '✓' : '✗') + ' ' + m);

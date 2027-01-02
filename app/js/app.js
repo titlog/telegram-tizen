@@ -474,7 +474,9 @@
         var cx = contRefs().length || (S.src && S.src.kind === "continue") ? [{ id: "__cont", title: T("继续观看"), kind: "continue" }] : [];
         var a = Accounts.active();
         var lk = lockItem();
-        return [sx].concat(cx, [hx], S.sources, lk ? [lk] : [], [{ id: "__acct", title: a.name ? T("账号：{0}", a.name) : T("账号"), kind: "" },
+        /* 只有一个群的，「最近新增」就是它自己：不列。数的是显示着的，藏起来的露不出来 */
+        var rx = S.sources.filter(function (s) { return s.kind !== "web"; }).length > 1 || (S.src && S.src.kind === "recent") ? [{ id: "__recent", title: T("最近新增"), kind: "recent" }] : [];
+        return [sx].concat(cx, rx, [hx], S.sources, lk ? [lk] : [], [{ id: "__acct", title: a.name ? T("账号：{0}", a.name) : T("账号"), kind: "" },
                                        { id: "__opts", title: T("设置"), kind: "" },
                                        { id: "__lang", title: LANG_ITEM[I18n.lang] || "Language", kind: "" }]);
     }
@@ -506,6 +508,7 @@
         var t0 = performance.now(), page, links;
         if (src.kind === "web") { return openWebList(S.src, g, t0, opts || {}); }
         if (src.kind === "search") { return openSearch(S.src, g, t0); }
+        if (src.kind === "recent") { return openRecent(g, t0); }
         if (src.kind === "history") { return openHistory(g, t0); }
         if (src.kind === "continue") { return openContinue(g, t0); }
         /* 群里发的网站链接（web.js）跟视频混在一起按时间排。只取最近 40 条带链接的消息，翻页只翻视频 */
@@ -583,6 +586,14 @@
             return;
         }
         try {
+            if (S.src.kind === "recent") {
+                var more = await recentPage(S.next, g);
+                if (!more || g !== S.gen) { return; }
+                S.items = S.items.concat(more.items);
+                S.next = more.next;
+                renderGrid();
+                return;
+            }
             var page = S.src.kind === "search" ? await TG.search(S.src.query, S.next, 40) : await TG.videos(S.src.id, S.next, 40);
             if (g !== S.gen) { return; }
             S.items = S.items.concat(withDur(page.items).filter(S.src.kind === "search" ? itemShown : function () { return true; }));
@@ -689,8 +700,8 @@
 
     /* ---------- 播放记录 ---------- */
 
-    /* 几个会话混在一起的列表，不是一个来源：搜索结果、播放记录、继续观看 */
-    function mixedKind(src) { return !!src && (src.kind === "search" || src.kind === "history" || src.kind === "continue"); }
+    /* 几个会话混在一起的列表，不是一个来源：搜索结果、播放记录、继续观看、最近新增 */
+    function mixedKind(src) { return !!src && (src.kind === "search" || src.kind === "history" || src.kind === "continue" || src.kind === "recent"); }
 
     /* 开始放就记一笔（音乐只记点的那首，自动接下去的不记）。找不回来的不记（null）：自测的假片子、没有消息编号的 */
     function refOf(it) {
@@ -779,6 +790,51 @@
         if (!s) { return; }
         var n = nx && refOf(nx);
         Store.setUpNext(s, n);
+    }
+
+    /* ---------- 最近新增（issue #16，2027-01-02）：来源栏里那些群和频道新发的视频混在一起，新的在前 ----------
+     * Telegram 给的是这个账号所有的会话，这里只留来源栏里有的（归档的、藏起来的、来源栏没列的都不出现）；来源列表还没取到时先只看藏没藏。
+     * 同一部转到了几个群里的只留最新的那条。留下的不够一屏就接着往后翻，最多翻 RECENT_PAGES 页，别对着一个不在来源栏里的大频道翻个没完 */
+    var RECENT_PAGES = 5;
+    function recentShown(it) {
+        if (!itemShown(it)) { return false; }
+        var id = it.msg && it.msg.chat && it.msg.chat.id;
+        return !S.srcChats || S.srcChats.some(function (s) { return String(s.id) === String(id); });
+    }
+    async function recentPage(next, g) {
+        var out = [], have = {}, seen = 0, n = 0, page;
+        if (next) { S.items.forEach(function (it) { have[it.fileKey] = true; }); }
+        do {
+            page = await TG.recent(next, 40);
+            if (g !== S.gen) { return null; }
+            n++;
+            seen += page.items.length;
+            withDur(page.items).forEach(function (it) { if (!have[it.fileKey] && recentShown(it)) { have[it.fileKey] = true; out.push(it); } });
+            next = page.next;
+        } while (next && out.length < 12 && n < RECENT_PAGES);
+        return { items: out, next: next, seen: seen, pages: n };
+    }
+    async function openRecent(g, t0) {
+        var page;
+        try { page = await recentPage(undefined, g); }
+        catch (e) {
+            if (g !== S.gen) { return; }
+            S.loading = false;
+            R("最近新增出错 " + errStr(e));
+            $("src-sub").textContent = "";
+            if (TG.floodWait(e)) { $("empty").innerHTML = T("Telegram 让等一会儿（{0} 秒）再取，按确认重试", TG.floodWait(e)); return; }
+            $("empty").innerHTML = T("读不到最近新增的视频：{0}<br>按确认重试", esc(errStr(e))) + reportHtml(240);
+            Diag.incident("读不到最近新增：" + errStr(e));
+            return;
+        }
+        if (!page || g !== S.gen) { return; }
+        S.loading = false;
+        S.items = page.items;
+        S.next = page.next;
+        S.total = 0;            // 一共多少个不知道（Telegram 报的是这个账号所有会话的），标题下面不写
+        R("最近新增 " + Math.round(performance.now() - t0) + "ms，" + S.items.length + " 个（翻了 " + page.pages + " 页、" + page.seen + " 个，" + (S.srcChats ? "来源栏里没有的和重复的不列" : "来源列表还没到") + "）" + (page.next ? "，还有" : ""));
+        renderGrid();
+        if (!S.items.length) { $("empty").innerHTML = T("这些群和频道里还没有视频。"); }
     }
 
     /* ---------- 搜索（所有会话里的视频）---------- */
@@ -2023,6 +2079,7 @@
         R("播放网页「" + Diag.priv(it.title) + "」" + Diag.priv(it.url) + (startAt ? "，从 " + fmtTime(startAt) + " 接着放" : ""));
         if (startAt) { toast(T("从 {0} 接着放", fmtTime(startAt))); }
         spin(true, T("正在解析网页…"));
+        S.webRefused = 0;
         var t0 = performance.now();
         Web.resolve(it.url).then(function (r) {
             if (S.playing !== it || r.type !== "mp4") { return r; }
@@ -2034,6 +2091,7 @@
                 return null;
             }, function (e) {
                 R("MP4 不能按段读（" + errStr(e) + "），交给 video.src");
+                S.webRefused = +(/^HTTP (401|403|404|410)$/.exec(e && e.message) || [])[1] || 0;
                 return r;
             });
         }).then(function (r) {
@@ -2125,6 +2183,12 @@
         /* 一次失败只报一次：播放器先 state("error") 报一次，open() 的 promise 再 reject 一次（2026-10-26 每份诊断日志里都是
          * 「放不了：90 秒没出画面」紧跟着「放不了：timeout」、出事也记两回）。play() 开头会把 perr 藏起来 */
         if ($("perr").style.display === "block") { return; }
+        /* 网站先说了不给（403、404…），电视的播放器跟着也放不了：是链接过期或者删了，不是电视的事，别写「video error 4」（2027-01-01 F2EC-2APK 再点一条
+         * 以前放过的直链）。不当出事 */
+        if (S.webRefused && S.playing && S.playing.kind === "web" && /^video error/.test(msg || "")) {
+            msg = T("网站不给这个链接了（HTTP {0}），多半是过期了或者删掉了", S.webRefused);
+            known = true;
+        }
         spin(false);
         $("perr").innerHTML = T("放不了：{0}", esc(msg || T("未知错误"))) + "<br><span style='color:#8b939b;font-size:28px'>" + T("按返回键回到列表") + "</span>" + (known ? "" : reportHtml(240));
         $("perr").style.display = "block";
@@ -3065,7 +3129,7 @@
                 /* 群、频道、网页列表：松开时打开，按住 650ms 开小菜单「在来源栏里藏起来」（issue #14 跟进）。按住时的自动重复不算新的一下 */
                 if (railHold) { return; }
                 var h = railHold = { s: s, at: Date.now(), fired: false };
-                if (s.id === "__history" || s.id === "__cont") { return; }      // 不是群，没什么可藏的：按住也照常在松开时打开
+                if (s.id === "__history" || s.id === "__cont" || s.id === "__recent") { return; }      // 不是群，没什么可藏的：按住也照常在松开时打开
                 h.timer = setTimeout(function () {
                     /* 还按着：这一下的自动重复不能落到菜单上（不然一按住就藏了），等松开 */
                     if (railHold === h && S.screen === "home" && S.zone === "rail") { h.fired = true; S.okSwallow = true; openSrcMenu(s); }
@@ -3378,6 +3442,7 @@
                      /* --live：开一个来源、看网格 */
                      openSrc: function (src) { S.zone = "grid"; return openSource(src); }, src: function () { return S.src; },
                      items: function () { return S.items.map(function (it) { return it.key; }); }, focus: function () { return S.focus; },
+                     list: function () { return S.items; }, rail: function () { return S.sources.map(function (s) { return s.id; }); },      // --recent
                      toast: function () { return $("toast").textContent; }, sources: function () { return S.allSources || []; },
                      live: function () { return { src: live.src, why: live.why, del: live.del.length, busy: live.busy, idle: liveIdle(), screen: S.screen, loading: !!S.loading, fwd: !!S.fwd }; } };
 

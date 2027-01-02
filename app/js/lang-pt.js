@@ -351,6 +351,11 @@ I18n.add("pt", {
     "不知道文件多大": "O servidor não informou o tamanho do arquivo",
     /* ---------- 继续观看、影片信息 ---------- */
     "继续观看": "Continuar assistindo",
+    "最近新增": "Adicionados recentemente",
+    "读不到最近新增的视频：{0}<br>按确认重试": "Não foi possível carregar os vídeos recentes: {0}<br>Aperte OK para tentar de novo",
+    "这些群和频道里还没有视频。": "Ainda não há vídeos nestes grupos e canais.",
+    "网站不给这个链接了（HTTP {0}），多半是过期了或者删掉了": "O site não entrega mais este link (HTTP {0}). Provavelmente expirou ou foi removido",
+    "这个文件坏了：里面写的画面时间不对": "Este arquivo está danificado: os tempos da imagem estão errados",
     "读不到看了一半的片子：{0}<br>按确认重试": "Não foi possível carregar o que você estava assistindo: {0}<br>Aperte OK para tentar de novo",
     "没有看到一半的片子了。": "Não há nada pela metade.",
     "下一集 · {0}": "Próximo episódio · {0}",

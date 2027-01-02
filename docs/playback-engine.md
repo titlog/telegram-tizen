@@ -639,3 +639,25 @@ On 12-30, running `--samples` on the reference TV (Tizen 9, 1578 MB), it froze s
 - **Changed**: `finally` always does `one.abort()`. `node test/lane-abort.mjs` (two checks fail with the player.js of 1.5.1); the Sintel step of `--samples` reads the header afresh every time and checks whether the header-read request was cut off.
 - **Self-test**: exits by itself when free memory falls below 150 MB, so it no longer freezes the TV; at the end it logs one line with the lowest free memory of the round.
 - pikpak-tizen uses the same player.js; its data source (`cdn.js`) cuts off in its own `finally`, so it doesn't have this problem.
+
+## The playhead walks past a hole in the video buffer and stops; impossible times in a file (diagnostic logs of 2027-01-01, 1.7.0)
+
+- **What the log showed** (GRBX-THZZ, India, Tizen 10, 1.5.2; a 3.9 GB HEVC MKV, 1920x804, keyframes every 10 seconds): four times in ten minutes the playhead stood still with readyState 2 and 10–41
+  seconds of data ahead. Every time there was a hole of 0.17 seconds (4 frames) in the video buffer in front of a keyframe, and the playhead was just **behind** it: `video[300.000-309.834 310.000-351.084]`,
+  t=310.15. The sound had carried the clock across, while the video decoder was still waiting on the far side for frames that aren't there. 「跳过空档」 ("jumped the gap") only looks for a range that starts
+  *after* the playhead, so it didn't fire; after 10 seconds the whole player was replaced, and the second time within five minutes the viewer got "The TV's video player got stuck". Once in the same log the
+  playhead was still inside the hole (559.96 → 560.00), the jump fired, and the film simply went on.
+- **Changed**: `passedHole`: playing, readyState 2, not seeking, no movement for 0.9 seconds, and the range under the playhead has a hole right before it (narrower than 3 seconds, passed less than 5 seconds
+  ago) → go back to the start of that range (a keyframe), 「走过了空档，停在 … → 回到 …」 ("walked past a gap, stopped at … → back to …"). Each hole is tried once; if that doesn't help, the usual 「播放头停了」
+  ("the playhead has stopped") handling takes over.
+- **Checked**: `test/start-gap.mjs` feeds in the ranges from the log. On the desktop, `player.html?f=media/opengop/o_hevc.mkv&hole=10.031` removes 0.17 seconds in front of a keyframe: before the change exactly the
+  state in the log (readyState 2, standing still with 62 seconds ahead), after it 0.7 seconds and it goes on. On the reference TV (`--recent`) the playhead stops *inside* the hole, where the old jump already
+  helps, so the new branch has not been seen to fire on a TV yet.
+- **Not known: where the holes come from.** They are not at every keyframe (310, 420, 480, 560, 720, 730). On the desktop neither a segment that starts exactly at an open-GOP keyframe nor missing leading frames
+  leaves a hole. The line above shows in the next log how often it happens.
+- **Impossible times** (F2EC-2APK, Australia, Tizen 10, 1.6.0): two 30-minute MP4s whose video track claims 1,707,129 minutes and a first frame at 5568 seconds, while the sound is fine. The data went in and
+  never lined up, and the viewer looked at the spinner for the full 90 seconds. Above 200 hours (`badTimes`) it now says at once that the file is damaged, and logs the time scale, the first few frame
+  intervals and the range of the composition offsets — whether these are negative numbers read as positive ones or garbage throughout can't be told from the old log. It is still sent as an incident
+  for that reason. `media/w_badtimes.mp4`.
+- From the same batch, nothing to change: QEFQ-33HE (Tizen 5.5) stops within the first second of one 720p film with 30–67 seconds buffered, and a new player doesn't help; ZDCH-39K2 (Tizen 8, 1.4.4) "the data has all
+  arrived, the TV's player never started", right after another film had ended.

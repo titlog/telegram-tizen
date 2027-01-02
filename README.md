@@ -32,7 +32,7 @@ your phone down once the message is sent.
 | | |
 |---|---|
 | ![Source list](docs/screenshots/en-02-sources.jpg) | ![Playing an MKV](docs/screenshots/en-03-player.jpg) |
-| Press Left to slide out the source list: Continue watching, History, and the groups and channels that have videos | A 1.1 GB MKV sent as a file, streaming, with its English subtitle track on |
+| Press Left to slide out the source list: Continue watching, Recently added, History, and the groups and channels that have videos | A 1.1 GB MKV sent as a file, streaming, with its English subtitle track on |
 | ![The playback menu](docs/screenshots/en-04-menu.jpg) | ![A web link](docs/screenshots/en-05-web.jpg) |
 | Press Down: playback speed, picture size (Fit, Zoom to fill, Stretch) and the ten subtitle tracks inside the file | An archive.org film page posted in the group: the TV looks up the 1080p original and plays it |
 | ![Music](docs/screenshots/en-06-music.jpg) | ![History](docs/screenshots/en-07-history.jpg) |
@@ -103,6 +103,8 @@ your phone down once the message is sent.
   names. Recent searches are kept, since typing with a remote is slow.
 - **Continue watching**, at the top of the source list once something is half-watched: videos you haven't finished, most
   recent first; OK picks up where you stopped. When you finish an episode, the next one takes its place.
+- **Recently added**, in the source list: the newest videos of all your groups and channels in one grid, newest first,
+  each with the group it came from.
 - **Film details**: hold OK on a video in the grid. For films the page shows the poster, year, genres, ratings (IMDb,
   Rotten Tomatoes, Metacritic, and Douban when the post gives one), a summary, the director and the cast, looked up on
   Wikipedia and Wikidata; for other videos it shows the text of the post. You can also play from the start, forward the
@@ -142,7 +144,7 @@ part inside the brackets as the title.
 | Where | Button | Does |
 |---|---|---|
 | Grid | arrows, OK | move, play |
-| Grid | Left on the first column | open the source list (Search, Continue watching and History are at the top; Account and the language switch are at the bottom) |
+| Grid | Left on the first column | open the source list (Search, Continue watching, Recently added and History are at the top; Account and the language switch are at the bottom) |
 | Grid | hold OK | film details, play from the start, forward |
 | Grid | Red (or the four-dots button) | forward the video to Saved Messages, a group or a channel |
 | Grid | Back, twice | quit |

@@ -48,6 +48,9 @@
  *             不是「90 秒没出画面」（12-22 BBGG-4PAP）
  *   开头全是 0 的文件：f=media/z_zerohead.mkv（node test/gen-extras.mjs，一部 MKV 开头 600KB 改成 0）：要「open 失败 这个文件坏了…（known）」
  *             和一行「文件开头 … 全是 0」（12-21 PTZ8-66V9）
+ *   opengop=1  open GOP 的片子（f=media/opengop/o_hevc.mkv，node test/gen-extras.mjs）：视频缓冲里不能有洞，放 12 秒播放头不能停（2027-01-02）
+ *   hole=10.031（同一部）：放着的时候把视频缓冲里关键帧前面 0.17 秒挖掉，播放头走过去停住之后要当场回来接着放（2027-01-01，GRBX-THZZ）
+ *   时间表坏掉的：f=media/w_badtimes.mp4：当场说「这个文件坏了：里面写的画面时间不对」
  *   没有 moov 的文件：f=media/n_nomoov.mp4（python3 -c 生成：ftyp 24 + free 8 + 64KB 的 mdat，见 CLAUDE.md 的测试那节）：
  *             要有一行「读到文件尾也没找到 moov：顶层盒子 …」（12-11 gewgesy7） */
 var q = new URLSearchParams(location.search);
@@ -173,6 +176,11 @@ async function waitLanded(target, near, ms, from) {
         /* 出画面之前：媒体元素报错（播放器 fatal）、MediaSource 跟着被摘掉（电视上解码出错时就是这样） */
         opts.onTracks = function () { setTimeout(function () { video.dispatchEvent(new Event("error")); video.removeAttribute("src"); video.load(); }, 0); };
     }
+    if (q.get("hole")) {
+        window.__sbs = [];
+        var addSB3 = MediaSource.prototype.addSourceBuffer;
+        MediaSource.prototype.addSourceBuffer = function (mime) { var sb = addSB3.call(this, mime); sb.__kind = /^audio/.test(mime) ? "audio" : "video"; window.__sbs.push(sb); return sb; };
+    }
     var src0 = httpSource(url, size);
     var ts0h = performance.now();
     if (headStall) {
@@ -264,6 +272,45 @@ async function waitLanded(target, near, ms, from) {
           "，断着的时候报了 " + fakeShown + " 次「出画面」" + (fakeShown ? "（✗ 假的）" : "") +
           (floodSecs ? "；限速：「让等」" + since(ts0, /Telegram 让等 .*不升级/) + " 行、「等完了」" + since(ts0, /^等完了/) + " 行、升到重建 " + since(ts0, /先重建到存这个文件的 DC/) + " 次" +
                        (since(ts0, /先重建到存这个文件的 DC/) || states.some(function (x) { return /^error/.test(x); }) ? "（✗）" : "") : ""));
+        R("DONE");
+        return;
+    }
+    if (q.get("hole")) {
+        /* hole=秒：放着的时候把视频缓冲里 [秒-0.17, 秒) 挖掉（秒要是个关键帧）。声音还在走，播放头会走过洞再停住，readyState 2（2027-01-02，GRBX-THZZ：
+         * 每次都停 10 秒、换播放器重开，五分钟里第二次就「电视的播放器卡住了」）。要当场回到洞后面接着走，不重开、不报错 */
+        var hs = +q.get("hole"), th0 = performance.now(), hsb = null;
+        while (!hsb && performance.now() - th0 < 9000) {
+            await sleep(50);
+            var sbs = window.__sbs.filter(function (x) { return x.__kind === "video"; }), vb = sbs[sbs.length - 1];
+            if (vb && !vb.updating && vb.buffered.length && vb.buffered.end(0) > hs + 5) { hsb = vb; vb.remove(hs - 0.17, hs); }
+        }
+        await sleep(300);
+        R("挖了洞 t=" + video.currentTime.toFixed(2) + "，各轨 " + p.debug());
+        var w0 = performance.now(), wl = video.currentTime, wa = w0, wm = 0;
+        while (performance.now() - w0 < 16000 && video.currentTime < hs + 4) {
+            await sleep(50);
+            if (Math.abs(video.currentTime - wl) > 0.03) { wl = video.currentTime; wa = performance.now(); }
+            wm = Math.max(wm, performance.now() - wa);
+        }
+        var okh = video.currentTime >= hs + 4;
+        R("RESULT 洞：" + (okh ? "走过去了" : "（✗ 没走过去）") + " t=" + video.currentTime.toFixed(2) + "，最久停 " + Math.round(wm) + "ms，「走过了空档」" + since(0, /^走过了空档/) + " 行，「跳过空档」" + since(0, /^跳过空档/) +
+          " 行，状态序列 " + states.join(","));
+        R("DONE");
+        return;
+    }
+    if (q.get("opengop")) {
+        /* 攒满缓冲、放 12 秒：数视频缓冲里的洞（起点之后），看播放头每 100ms 走没走 */
+        var tg0 = performance.now(), t00 = video.currentTime, lastT = t00, lastAt = tg0, worst = 0, holes = {};
+        while (performance.now() - tg0 < 12000) {
+            await sleep(100);
+            var vr = (/video\[([^\]]*)\]/.exec(p.debug()) || ["", ""])[1].split(" ").filter(Boolean);
+            for (var vi = 1; vi < vr.length; vi++) { holes[vr[vi - 1].split("-")[1] + "→" + vr[vi].split("-")[0]] = 1; }
+            if (video.currentTime > lastT + 0.02) { lastT = video.currentTime; lastAt = performance.now(); }
+            worst = Math.max(worst, performance.now() - lastAt);
+        }
+        var hk = Object.keys(holes);
+        R("RESULT open GOP：视频缓冲里 " + hk.length + " 个洞" + (hk.length ? "（✗ " + hk.slice(0, 6).join("，") + "）" : "") + "，12 秒走了 " + (video.currentTime - t00).toFixed(1) + " 秒，最久 " + Math.round(worst) +
+          "ms 没走，「跳过空档」" + since(0, /^跳过空档/) + " 次，出错 " + states.filter(function (x) { return /^error/.test(x); }).length + " 次，各轨 " + p.debug());
         R("DONE");
         return;
     }

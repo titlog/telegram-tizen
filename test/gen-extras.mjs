@@ -14,6 +14,10 @@
  *   一部 139MB 的 .mkv 开头全是 0，以前说「No moov: the media data runs to the end of the file」；要说「这个文件坏了」、不当出事。 */
 /* - test/media/q_qt_tail.mov、q_qt_tail_a.mov（2026-12-29）：苹果写法的 .mov —— avc1 条目（后一份是 mp4a 条目）的子盒子后面补 4 个 0。
  *   Chromium 的解析器读到它就整段拒收（12-20、12-23 两台 Tizen 9 上 avc1[avcC,colr(nclc)] 的 init 段进不去），mp4.js 要去掉。 */
+/* - test/media/opengop/o_hevc.mkv（2027-01-02）：open GOP 的 HEVC，24 帧、48 帧一个关键帧、每个关键帧后面跟着几个前导帧（关键帧在 0.021 + 2.002n 秒）。
+ *   player.html 的 opengop=1、hole=10.031 和电视上 deploy.sh --recent 用。
+ * - test/media/w_badtimes.mp4（2027-01-02）：b_h264_moovend.mp4 的 stts 帧间隔改成 48000000，像 01-01 F2EC-2APK 那两部写着 170 万分钟的。
+ *   要当场说「这个文件坏了：里面写的画面时间不对」，不等 90 秒。 */
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
@@ -126,4 +130,15 @@ const src6 = ['-f', 'lavfi', '-i', 'testsrc=duration=12:size=640x360:rate=25', '
               '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-movflags', 'write_colr', '-c:a', 'aac', '-b:a', '96k'];
 tailed(M + 'q_qt_tail.mov', src6, 'vide', 'avc1');
 tailed(M + 'q_qt_tail_a.mov', src6, 'soun', 'mp4a');
-console.log('写好了 test/media/i_hevc_clap.mov、j_aac96k.mp4、o_opus441.mp4、mkv/o_opus441.mkv、p_gap1s.mp4、z_zerohead.mkv、q_qt_tail.mov、q_qt_tail_a.mov');
+/* 7. open GOP 的 HEVC MKV */
+fs.mkdirSync(M + 'opengop', { recursive: true });
+ff(['-f', 'lavfi', '-i', 'testsrc2=s=1280x536:r=24000/1001:d=80', '-f', 'lavfi', '-i', 'sine=f=440:r=48000:d=80', '-c:v', 'libx265', '-preset', 'fast',
+    '-x265-params', 'log-level=error:keyint=48:min-keyint=48:scenecut=0:open-gop=1:bframes=8:b-adapt=0:b-pyramid=1', '-pix_fmt', 'yuv420p10le', '-tag:v', 'hvc1',
+    '-c:a', 'aac', '-b:a', '128k', M + 'opengop/o_hevc.mp4']);
+execFileSync('mkvmerge', ['-q', '-o', M + 'opengop/o_hevc.mkv', M + 'opengop/o_hevc.mp4'], { stdio: 'inherit' });
+fs.unlinkSync(M + 'opengop/o_hevc.mp4');
+/* 8. 时间表坏掉的 MP4 */
+const w = fs.readFileSync(M + 'b_h264_moovend.mp4'), st = w.indexOf('stts');
+w.writeUInt32BE(48000000, st + 16);
+fs.writeFileSync(M + 'w_badtimes.mp4', w);
+console.log('写好了 test/media/i_hevc_clap.mov、j_aac96k.mp4、o_opus441.mp4、mkv/o_opus441.mkv、p_gap1s.mp4、z_zerohead.mkv、q_qt_tail.mov、q_qt_tail_a.mov、opengop/o_hevc.mkv、w_badtimes.mp4');
